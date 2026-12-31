@@ -17,6 +17,14 @@ import {
 import { db } from '../db/database';
 import { DEFAULT_GOALS } from '../db/helpers';
 import { formatWeight, toLbs } from '../services/weightImport';
+import {
+  buildMedLogEntry,
+  extractLoggedMicronutrients,
+  formatNutritionBadge,
+  safeNum,
+  scaleSupplementNutrition,
+  sumMedLogNutrition,
+} from '../utils/supplementNutrition';
 import { WeightImportModal } from './WeightImportModal';
 import type {
   BowelLog,
@@ -46,6 +54,7 @@ interface RingCardProps {
   stroke: string;
   track: string;
   isLimit?: boolean;
+  subBreakdown?: string;
 }
 
 function ProgressRingCard({
@@ -56,6 +65,7 @@ function ProgressRingCard({
   stroke,
   track,
   isLimit = false,
+  subBreakdown,
 }: RingCardProps) {
   const safeGoal = Math.max(1, goal);
   const pct = Math.min(100, Math.round((value / safeGoal) * 100));
@@ -107,6 +117,11 @@ function ProgressRingCard({
         <p className={`text-[11px] font-medium ${over ? 'text-red-600' : 'text-slate-500'}`}>
           {isLimit ? (over ? `Over ${goal}${unit} limit` : `Limit ${goal}${unit}`) : `Goal ${goal}${unit}`}
         </p>
+        {subBreakdown && (
+          <p className="text-[10px] font-medium text-teal-700 leading-tight mt-0.5 truncate">
+            {subBreakdown}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -134,6 +149,9 @@ export function TodayTab({
 }: TodayTabProps) {
   const [editingFood, setEditingFood] = useState<DraftFoodReview | null>(null);
   const [editingBowel, setEditingBowel] = useState<BowelLog | null>(null);
+  const [editingMedLog, setEditingMedLog] = useState<MedLog | null>(null);
+  const [editingMedQty, setEditingMedQty] = useState(1);
+  const [medQtyMap, setMedQtyMap] = useState<Record<number, number>>({});
   const [showWeightForm, setShowWeightForm] = useState(false);
   const [weightInput, setWeightInput] = useState('');
   const [weightImportOpen, setWeightImportOpen] = useState(false);
@@ -177,18 +195,35 @@ export function TodayTab({
       [selectedDateStr],
     ) ?? [];
 
-  const totals = foods.reduce(
+  const foodTotals = foods.reduce(
     (acc, f) => ({
-      fiber: acc.fiber + f.fiber,
-      sugar: acc.sugar + f.sugar,
-      carbs: acc.carbs + f.carbs,
-      calories: acc.calories + f.calories,
-      protein: acc.protein + f.protein,
-      fat: acc.fat + f.fat,
+      fiber: acc.fiber + safeNum(f.fiber),
+      sugar: acc.sugar + safeNum(f.sugar),
+      carbs: acc.carbs + safeNum(f.carbs),
+      calories: acc.calories + safeNum(f.calories),
+      protein: acc.protein + safeNum(f.protein),
+      fat: acc.fat + safeNum(f.fat),
     }),
     { fiber: 0, sugar: 0, carbs: 0, calories: 0, protein: 0, fat: 0 },
   );
+  const suppTotals = sumMedLogNutrition(medLogs);
+  const totals = {
+    fiber: Math.round((foodTotals.fiber + suppTotals.fiber) * 10) / 10,
+    sugar: Math.round((foodTotals.sugar + suppTotals.sugar) * 10) / 10,
+    carbs: Math.round((foodTotals.carbs + suppTotals.carbs) * 10) / 10,
+    calories: Math.round(foodTotals.calories + suppTotals.calories),
+    protein: Math.round(foodTotals.protein * 10) / 10,
+    fat: Math.round(foodTotals.fat * 10) / 10,
+  };
+  const loggedMicros = extractLoggedMicronutrients(medLogs);
   const waterTotal = Math.round(waters.reduce((s, w) => s + w.ounces, 0) * 10) / 10;
+
+  const getMedQty = (id?: number) => (id && medQtyMap[id] ? medQtyMap[id] : 1);
+  const stepMedQty = (id: number, delta: number) =>
+    setMedQtyMap((prev) => ({
+      ...prev,
+      [id]: Math.max(1, Math.min(20, (prev[id] ?? 1) + delta)),
+    }));
 
   const activeDailyMeds = meds.filter((m) => m.active && m.scheduleType === 'daily');
   const activePrnMeds = meds.filter((m) => m.active && m.scheduleType === 'as_needed');
@@ -251,15 +286,14 @@ export function TodayTab({
       );
       onNotify(`Unchecked ${med.name}`);
     } else {
-      const ts = makeTimestamp();
-      await db.medLogs.add({
-        medId: med.id,
-        medName: med.name,
-        dosage: med.dosage,
-        timestamp: ts,
+      const qty = getMedQty(med.id);
+      const entry = buildMedLogEntry(med as Medication & { id: number }, {
+        timestamp: makeTimestamp(),
         dateStr: selectedDateStr,
+        quantity: qty,
       });
-      onNotify(`Logged ${med.name}`);
+      await db.medLogs.add(entry);
+      onNotify(qty > 1 ? `Logged ${med.name} × ${qty}` : `Logged ${med.name}`);
     }
   };
 
@@ -269,13 +303,13 @@ export function TodayTab({
     await db.medLogs.bulkAdd(
       remainingDailyMeds
         .filter((m): m is Medication & { id: number } => typeof m.id === 'number')
-        .map((m) => ({
-          medId: m.id,
-          medName: m.name,
-          dosage: m.dosage,
-          timestamp: ts,
-          dateStr: selectedDateStr,
-        })),
+        .map((m) =>
+          buildMedLogEntry(m, {
+            timestamp: ts,
+            dateStr: selectedDateStr,
+            quantity: getMedQty(m.id),
+          }),
+        ),
     );
     onNotify(
       `Logged ${remainingDailyMeds.length} daily medication${remainingDailyMeds.length === 1 ? '' : 's'}`,
@@ -294,15 +328,44 @@ export function TodayTab({
 
   const logPrnMed = async (med: Medication) => {
     if (!med.id) return;
-    const ts = makeTimestamp();
-    await db.medLogs.add({
-      medId: med.id,
-      medName: med.name,
-      dosage: med.dosage,
-      timestamp: ts,
+    const qty = getMedQty(med.id);
+    const entry = buildMedLogEntry(med as Medication & { id: number }, {
+      timestamp: makeTimestamp(),
       dateStr: selectedDateStr,
+      quantity: qty,
     });
-    onNotify(`Logged ${med.name} (${med.dosage || 'as needed'})`);
+    await db.medLogs.add(entry);
+    onNotify(
+      qty > 1
+        ? `Logged ${med.name} × ${qty}`
+        : `Logged ${med.name} (${med.dosage || 'as needed'})`,
+    );
+  };
+
+  const saveMedLogEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMedLog?.id) return;
+    const newQty = Math.max(1, Math.min(20, Math.round(editingMedQty)));
+    const sourceMed = meds.find((m) => m.id === editingMedLog.medId);
+    const prevQty = safeNum(editingMedLog.quantity) || 1;
+    const perDose = sourceMed?.nutritionPerDose
+      ? sourceMed.nutritionPerDose
+      : editingMedLog.nutritionSnapshot
+        ? {
+            fiber: safeNum(editingMedLog.nutritionSnapshot.fiber) / prevQty,
+            sugar: safeNum(editingMedLog.nutritionSnapshot.sugar) / prevQty,
+            carbs: safeNum(editingMedLog.nutritionSnapshot.carbs) / prevQty,
+            calories: safeNum(editingMedLog.nutritionSnapshot.calories) / prevQty,
+          }
+        : undefined;
+    const nextSnap = scaleSupplementNutrition(perDose, newQty);
+    await db.medLogs.put({
+      ...editingMedLog,
+      quantity: newQty,
+      nutritionSnapshot: nextSnap,
+    });
+    setEditingMedLog(null);
+    onNotify(`Updated ${editingMedLog.medName} × ${newQty}`);
   };
 
   const timeline: TimelineItem[] = [
@@ -404,6 +467,11 @@ export function TodayTab({
           unit="g"
           stroke="#059669"
           track="#d1fae5"
+          subBreakdown={
+            suppTotals.fiber > 0
+              ? `${Math.round(foodTotals.fiber * 10) / 10}g food + ${suppTotals.fiber}g supps`
+              : undefined
+          }
         />
         <ProgressRingCard
           label="Sugar"
@@ -413,6 +481,11 @@ export function TodayTab({
           stroke="#d97706"
           track="#fef3c7"
           isLimit
+          subBreakdown={
+            suppTotals.sugar > 0
+              ? `${Math.round(foodTotals.sugar * 10) / 10}g food + ${suppTotals.sugar}g supps`
+              : undefined
+          }
         />
         <ProgressRingCard
           label="Carbs"
@@ -421,6 +494,11 @@ export function TodayTab({
           unit="g"
           stroke="#0284c7"
           track="#e0f2fe"
+          subBreakdown={
+            suppTotals.carbs > 0
+              ? `${Math.round(foodTotals.carbs * 10) / 10}g food + ${suppTotals.carbs}g supps`
+              : undefined
+          }
         />
         <ProgressRingCard
           label="Water"
@@ -439,6 +517,11 @@ export function TodayTab({
           <p className="text-sm font-bold text-slate-900">
             {Math.round(totals.calories)} kcal
           </p>
+          {suppTotals.calories > 0 && (
+            <p className="text-[10px] text-teal-700 font-medium">
+              +{suppTotals.calories} supps
+            </p>
+          )}
         </div>
         <div className="border-x border-slate-100">
           <p className="text-[11px] font-medium text-slate-500">Protein</p>
@@ -453,6 +536,26 @@ export function TodayTab({
           </p>
         </div>
       </div>
+
+      {/* Micros & Supplements Strip (hidden when nothing logged) */}
+      {(loggedMicros.hasMultivitamin || loggedMicros.tags.length > 0) && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {loggedMicros.hasMultivitamin && (
+            <span className="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold shrink-0 flex items-center gap-1">
+              <Check className="w-3 h-3" />
+              Multivitamin
+            </span>
+          )}
+          {loggedMicros.tags.map((tag) => (
+            <span
+              key={tag}
+              className="px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-900 text-[11px] font-semibold shrink-0"
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Quick-Add Water */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 space-y-2.5">
@@ -606,46 +709,89 @@ export function TodayTab({
                 {activeDailyMeds.map((med) => {
                   const takenLog = medLogs.find((l) => l.medId === med.id);
                   const isTaken = Boolean(takenLog);
+                  const qty = getMedQty(med.id);
+                  const takenQty = safeNum(takenLog?.quantity) || 1;
+                  const nutrBadge = formatNutritionBadge(
+                    isTaken ? takenLog?.nutritionSnapshot : med.nutritionPerDose,
+                  );
                   return (
-                    <button
+                    <div
                       key={med.id}
-                      type="button"
-                      onClick={() => void toggleDailyMed(med)}
-                      className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-all ${
+                      className={`flex items-center gap-2 p-2.5 rounded-xl border transition-all ${
                         isTaken
                           ? 'bg-teal-50/70 border-teal-300'
                           : 'bg-slate-50/60 border-slate-200 hover:border-teal-300'
                       }`}
                     >
-                      <span
-                        className={`w-6 h-6 rounded-full flex items-center justify-center border shrink-0 ${
-                          isTaken
-                            ? 'bg-teal-700 border-teal-700 text-white'
-                            : 'bg-white border-slate-300'
-                        }`}
+                      <button
+                        type="button"
+                        onClick={() => void toggleDailyMed(med)}
+                        className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
                       >
-                        {isTaken && <Check className="w-4 h-4" />}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <p
-                          className={`text-sm font-semibold truncate ${
-                            isTaken ? 'text-teal-900' : 'text-slate-900'
+                        <span
+                          className={`w-6 h-6 rounded-full flex items-center justify-center border shrink-0 ${
+                            isTaken
+                              ? 'bg-teal-700 border-teal-700 text-white'
+                              : 'bg-white border-slate-300'
                           }`}
                         >
-                          {med.name}{' '}
-                          {med.dosage && (
-                            <span className="font-normal text-slate-500">
-                              · {med.dosage}
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {takenLog
-                            ? `Taken at ${formatTime(takenLog.timestamp)}`
-                            : 'Tap to mark taken'}
-                        </p>
-                      </div>
-                    </button>
+                          {isTaken && <Check className="w-4 h-4" />}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <p
+                            className={`text-sm font-semibold truncate ${
+                              isTaken ? 'text-teal-900' : 'text-slate-900'
+                            }`}
+                          >
+                            {med.name}
+                            {isTaken && takenQty > 1 && (
+                              <span className="ml-1 text-teal-700 font-extrabold">
+                                × {takenQty}
+                              </span>
+                            )}{' '}
+                            {med.dosage && (
+                              <span className="font-normal text-slate-500">
+                                · {med.dosage}
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {takenLog
+                              ? `Taken at ${formatTime(takenLog.timestamp)}`
+                              : 'Tap to mark taken'}
+                            {nutrBadge && (
+                              <span className="ml-1.5 text-emerald-700 font-semibold">
+                                · {nutrBadge}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      </button>
+
+                      {!isTaken && med.id && (
+                        <div className="flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden text-xs font-bold shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => stepMedQty(med.id!, -1)}
+                            className="px-1.5 py-1 text-slate-600 hover:bg-slate-100"
+                            aria-label="Decrease dose quantity"
+                          >
+                            −
+                          </button>
+                          <span className="px-1 text-slate-900 min-w-[18px] text-center">
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => stepMedQty(med.id!, 1)}
+                            className="px-1.5 py-1 text-slate-600 hover:bg-slate-100"
+                            aria-label="Increase dose quantity"
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -848,6 +994,8 @@ export function TodayTab({
               }
 
               const m = item.data;
+              const qty = safeNum(m.quantity) || 1;
+              const nutrBadge = formatNutritionBadge(m.nutritionSnapshot);
               return (
                 <li key={`m-${m.id}-${idx}`} className="p-3.5 flex items-center gap-3">
                   <span className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
@@ -858,25 +1006,48 @@ export function TodayTab({
                       {formatTime(m.timestamp)}
                     </p>
                     <p className="text-sm font-semibold text-slate-900 truncate">
-                      {m.medName}{' '}
+                      {m.medName}
+                      {qty > 1 && (
+                        <span className="ml-1 text-teal-700 font-extrabold">
+                          × {qty}
+                        </span>
+                      )}{' '}
                       {m.dosage && (
                         <span className="font-normal text-slate-500">· {m.dosage}</span>
                       )}
                     </p>
+                    {nutrBadge && (
+                      <p className="text-[11px] font-semibold text-emerald-700">
+                        {nutrBadge}
+                      </p>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (m.id) {
-                        void db.medLogs.delete(m.id);
-                        onNotify('Med log deleted');
-                      }
-                    }}
-                    className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
-                    aria-label="Delete med log"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMedLog(m);
+                        setEditingMedQty(qty);
+                      }}
+                      className="p-2 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50"
+                      aria-label="Edit med quantity"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (m.id) {
+                          void db.medLogs.delete(m.id);
+                          onNotify('Med log deleted');
+                        }
+                      }}
+                      className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                      aria-label="Delete med log"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </li>
               );
             })}
@@ -972,6 +1143,60 @@ export function TodayTab({
                 className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold"
               >
                 Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Inline Med Log Quantity Edit Modal */}
+      {editingMedLog && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-3">
+          <form
+            onSubmit={(e) => void saveMedLogEdit(e)}
+            className="w-full max-w-xs bg-white rounded-2xl shadow-xl p-4 space-y-4"
+          >
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Dose Quantity
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {editingMedLog.medName}
+                {editingMedLog.dosage ? ` · ${editingMedLog.dosage}` : ''}
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setEditingMedQty((q) => Math.max(1, q - 1))}
+                className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-xl font-bold"
+              >
+                −
+              </button>
+              <span className="text-2xl font-extrabold text-slate-900 min-w-[40px] text-center">
+                {editingMedQty}
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditingMedQty((q) => Math.min(20, q + 1))}
+                className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-xl font-bold"
+              >
+                +
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingMedLog(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-teal-700 text-white text-sm font-semibold"
+              >
+                Save
               </button>
             </div>
           </form>

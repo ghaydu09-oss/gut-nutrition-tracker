@@ -31,6 +31,11 @@ import {
   shiftDateStr,
 } from '../utils/dateUtils';
 import { fromLbs, formatWeight, toLbs } from '../services/weightImport';
+import {
+  extractLoggedMicronutrients,
+  safeNum,
+  sumMedLogNutrition,
+} from '../utils/supplementNutrition';
 import { getBristolInfo } from './BristolIcons';
 import { WeightImportModal } from './WeightImportModal';
 import { exportCsvReport, exportDoctorPdf } from '../services/reportExport';
@@ -148,19 +153,26 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
       const dw = waters.filter((w) => w.dateStr === dateStr);
       const dbm = bowels.filter((b) => b.dateStr === dateStr);
       const dm = medLogs.filter((m) => m.dateStr === dateStr);
-      const fiber = Math.round(df.reduce((s, f) => s + f.fiber, 0) * 10) / 10;
-      const sugar = Math.round(df.reduce((s, f) => s + f.sugar, 0) * 10) / 10;
-      const water = Math.round(dw.reduce((s, w) => s + w.ounces, 0) * 10) / 10;
+      const supp = sumMedLogNutrition(dm);
+      const foodFiber = Math.round(df.reduce((s, f) => s + safeNum(f.fiber), 0) * 10) / 10;
+      const suppFiber = supp.fiber;
+      const fiber = Math.round((foodFiber + suppFiber) * 10) / 10;
+      const sugar = Math.round((df.reduce((s, f) => s + safeNum(f.sugar), 0) + supp.sugar) * 10) / 10;
+      const water = Math.round(dw.reduce((s, w) => s + safeNum(w.ounces), 0) * 10) / 10;
       const prnCount = dm.filter((m) => prnMedIds.has(m.medId)).length;
+      const micros = extractLoggedMicronutrients(dm);
       return {
         dateStr,
         label: formatShortDate(dateStr),
+        foodFiber,
+        suppFiber,
         fiber,
         sugar,
         water,
         bowels: dbm,
         meds: dm,
         prnCount,
+        micros,
         hasData: df.length > 0 || dw.length > 0 || dbm.length > 0 || dm.length > 0,
       };
     });
@@ -168,6 +180,8 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
 
   const activeDays = daySeries.filter((d) => d.hasData);
   const denom = Math.max(1, activeDays.length);
+  const avgFoodFiber = Math.round((activeDays.reduce((s, d) => s + d.foodFiber, 0) / denom) * 10) / 10;
+  const avgSuppFiber = Math.round((activeDays.reduce((s, d) => s + d.suppFiber, 0) / denom) * 10) / 10;
   const avgFiber = Math.round((activeDays.reduce((s, d) => s + d.fiber, 0) / denom) * 10) / 10;
   const avgSugar = Math.round((activeDays.reduce((s, d) => s + d.sugar, 0) / denom) * 10) / 10;
   const avgWater = Math.round((activeDays.reduce((s, d) => s + d.water, 0) / denom) * 10) / 10;
@@ -243,6 +257,11 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
             {avgFiber}
             <span className="text-xs font-semibold ml-0.5">g</span>
           </p>
+          {avgSuppFiber > 0 && (
+            <p className="text-[10px] font-medium text-teal-700">
+              {avgFoodFiber}g food + {avgSuppFiber}g supp
+            </p>
+          )}
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
           <p className="text-[11px] font-semibold text-slate-500">Avg Sugar</p>
@@ -311,9 +330,18 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
               <Legend wrapperStyle={{ fontSize: '11px' }} />
               <Bar
                 yAxisId="fiber"
-                dataKey="fiber"
-                name="Fiber (g)"
+                dataKey="foodFiber"
+                name="Food Fiber (g)"
+                stackId="fiber"
                 fill="#10b981"
+                maxBarSize={18}
+              />
+              <Bar
+                yAxisId="fiber"
+                dataKey="suppFiber"
+                name="Supp Fiber (g)"
+                stackId="fiber"
+                fill="#0f766e"
                 radius={[4, 4, 0, 0]}
                 maxBarSize={18}
               />
@@ -408,8 +436,11 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
           {focusedDay && (
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
               <p className="font-bold text-slate-900">
-                {focusedDay.dateStr} · {focusedDay.fiber}g fiber · {focusedDay.sugar}g sugar ·{' '}
-                {focusedDay.water} oz water
+                {focusedDay.dateStr} · {focusedDay.fiber}g fiber
+                {focusedDay.suppFiber > 0
+                  ? ` (${focusedDay.foodFiber}g food + ${focusedDay.suppFiber}g supp)`
+                  : ''}{' '}
+                · {focusedDay.sugar}g sugar · {focusedDay.water} oz water
               </p>
               <p className="text-slate-600">
                 <strong>BMs:</strong>{' '}
@@ -425,9 +456,40 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
               <p className="text-slate-600">
                 <strong>Meds/Remedies:</strong>{' '}
                 {focusedDay.meds.length
-                  ? focusedDay.meds.map((m) => m.medName).join(', ')
+                  ? focusedDay.meds
+                      .map((m) =>
+                        safeNum(m.quantity) > 1
+                          ? `${m.medName} ×${m.quantity}`
+                          : m.medName,
+                      )
+                      .join(', ')
                   : 'None logged'}
               </p>
+              {(focusedDay.micros.hasMultivitamin ||
+                focusedDay.micros.tags.length > 0) && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {focusedDay.micros.hasMultivitamin && (
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-bold">
+                      ✓ Multivitamin
+                    </span>
+                  )}
+                  {focusedDay.micros.tags.map((t) => {
+                    const isKeyGut = /iron|magnesium|mg\b/i.test(t);
+                    return (
+                      <span
+                        key={t}
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
+                          isKeyGut
+                            ? 'bg-amber-50 border-amber-300 text-amber-900'
+                            : 'bg-teal-50 border-teal-200 text-teal-800'
+                        }`}
+                      >
+                        {t}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>

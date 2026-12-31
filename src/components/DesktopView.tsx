@@ -65,6 +65,13 @@ import {
 } from '../utils/dateUtils';
 import { analyzeRecentLogs } from '../services/gutSuggestions';
 import { formatWeight, fromLbs, toLbs } from '../services/weightImport';
+import {
+  buildMedLogEntry,
+  extractLoggedMicronutrients,
+  formatNutritionBadge,
+  safeNum,
+  sumMedLogNutrition,
+} from '../utils/supplementNutrition';
 import { exportCsvReport, exportDoctorPdf } from '../services/reportExport';
 import { BristolSvg, getBristolInfo } from './BristolIcons';
 import { FoodReviewCard } from './FoodReviewCard';
@@ -222,17 +229,26 @@ export function DesktopView({
     [foods7, waters7, bowels7, goals, recentBowels],
   );
 
-  const totals = dayFoods.reduce(
+  const foodTotals = dayFoods.reduce(
     (acc, f) => ({
-      fiber: acc.fiber + f.fiber,
-      sugar: acc.sugar + f.sugar,
-      carbs: acc.carbs + f.carbs,
-      calories: acc.calories + f.calories,
-      protein: acc.protein + f.protein,
-      fat: acc.fat + f.fat,
+      fiber: acc.fiber + safeNum(f.fiber),
+      sugar: acc.sugar + safeNum(f.sugar),
+      carbs: acc.carbs + safeNum(f.carbs),
+      calories: acc.calories + safeNum(f.calories),
+      protein: acc.protein + safeNum(f.protein),
+      fat: acc.fat + safeNum(f.fat),
     }),
     { fiber: 0, sugar: 0, carbs: 0, calories: 0, protein: 0, fat: 0 },
   );
+  const suppTotals = sumMedLogNutrition(dayMedLogs);
+  const totals = {
+    fiber: Math.round((foodTotals.fiber + suppTotals.fiber) * 10) / 10,
+    sugar: Math.round((foodTotals.sugar + suppTotals.sugar) * 10) / 10,
+    carbs: Math.round((foodTotals.carbs + suppTotals.carbs) * 10) / 10,
+    calories: Math.round(foodTotals.calories + suppTotals.calories),
+    protein: Math.round(foodTotals.protein * 10) / 10,
+    fat: Math.round(foodTotals.fat * 10) / 10,
+  };
   const waterTotal = Math.round(dayWaters.reduce((s, w) => s + w.ounces, 0) * 10) / 10;
 
   const prnMedIds = useMemo(
@@ -246,15 +262,21 @@ export function DesktopView({
       const dw = rangeWaters.filter((w) => w.dateStr === dateStr);
       const dbm = rangeBowels.filter((b) => b.dateStr === dateStr);
       const dm = rangeMedLogs.filter((m) => m.dateStr === dateStr);
+      const supp = sumMedLogNutrition(dm);
+      const foodFiber = Math.round(df.reduce((s, f) => s + safeNum(f.fiber), 0) * 10) / 10;
+      const suppFiber = supp.fiber;
       return {
         dateStr,
         label: formatShortDate(dateStr),
-        fiber: Math.round(df.reduce((s, f) => s + f.fiber, 0) * 10) / 10,
-        sugar: Math.round(df.reduce((s, f) => s + f.sugar, 0) * 10) / 10,
-        water: Math.round(dw.reduce((s, w) => s + w.ounces, 0) * 10) / 10,
+        foodFiber,
+        suppFiber,
+        fiber: Math.round((foodFiber + suppFiber) * 10) / 10,
+        sugar: Math.round((df.reduce((s, f) => s + safeNum(f.sugar), 0) + supp.sugar) * 10) / 10,
+        water: Math.round(dw.reduce((s, w) => s + safeNum(w.ounces), 0) * 10) / 10,
         bowels: dbm,
         meds: dm,
         prnCount: dm.filter((m) => prnMedIds.has(m.medId)).length,
+        micros: extractLoggedMicronutrients(dm),
       };
     });
   }, [rangeDates, rangeFoods, rangeWaters, rangeBowels, rangeMedLogs, prnMedIds]);
@@ -322,13 +344,13 @@ export function DesktopView({
       );
       onNotify(`Unchecked ${med.name}`);
     } else {
-      await db.medLogs.add({
-        medId: med.id,
-        medName: med.name,
-        dosage: med.dosage,
-        timestamp: makeTs(),
-        dateStr: selectedDateStr,
-      });
+      await db.medLogs.add(
+        buildMedLogEntry(med as Medication & { id: number }, {
+          timestamp: makeTs(),
+          dateStr: selectedDateStr,
+          quantity: 1,
+        }),
+      );
       onNotify(`Logged ${med.name}`);
     }
   };
@@ -339,13 +361,7 @@ export function DesktopView({
     await db.medLogs.bulkAdd(
       remainingDailyMeds
         .filter((m): m is Medication & { id: number } => typeof m.id === 'number')
-        .map((m) => ({
-          medId: m.id,
-          medName: m.name,
-          dosage: m.dosage,
-          timestamp: ts,
-          dateStr: selectedDateStr,
-        })),
+        .map((m) => buildMedLogEntry(m, { timestamp: ts, dateStr: selectedDateStr, quantity: 1 })),
     );
     onNotify(
       `Logged ${remainingDailyMeds.length} daily medication${remainingDailyMeds.length === 1 ? '' : 's'}`,
@@ -354,13 +370,13 @@ export function DesktopView({
 
   const logPrnMed = async (med: Medication) => {
     if (!med.id) return;
-    await db.medLogs.add({
-      medId: med.id,
-      medName: med.name,
-      dosage: med.dosage,
-      timestamp: makeTs(),
-      dateStr: selectedDateStr,
-    });
+    await db.medLogs.add(
+      buildMedLogEntry(med as Medication & { id: number }, {
+        timestamp: makeTs(),
+        dateStr: selectedDateStr,
+        quantity: 1,
+      }),
+    );
     onNotify(`Logged ${med.name}`);
   };
 
@@ -574,7 +590,11 @@ export function DesktopView({
 
         {section === 'meds' && (
           <div className="max-w-4xl mx-auto">
-            <MedsTab selectedDateStr={selectedDateStr} onNotify={onNotify} />
+            <MedsTab
+              selectedDateStr={selectedDateStr}
+              onNotify={onNotify}
+              onOpenSettings={onOpenSettings}
+            />
           </div>
         )}
 
@@ -687,6 +707,9 @@ export function DesktopView({
                 </div>
                 <p className="text-[11px] font-medium text-slate-500">
                   {pct(totals.fiber, goals.fiberGoal)}% of daily goal
+                  {suppTotals.fiber > 0
+                    ? ` (${Math.round(foodTotals.fiber * 10) / 10}g + ${suppTotals.fiber}g supp)`
+                    : ''}
                 </p>
               </div>
 
@@ -907,9 +930,18 @@ export function DesktopView({
                       <Legend wrapperStyle={{ fontSize: '12px' }} />
                       <Bar
                         yAxisId="fiber"
-                        dataKey="fiber"
-                        name="Fiber (g)"
+                        dataKey="foodFiber"
+                        name="Food Fiber (g)"
+                        stackId="fiber"
                         fill="#10b981"
+                        maxBarSize={24}
+                      />
+                      <Bar
+                        yAxisId="fiber"
+                        dataKey="suppFiber"
+                        name="Supp Fiber (g)"
+                        stackId="fiber"
+                        fill="#0f766e"
                         radius={[4, 4, 0, 0]}
                         maxBarSize={24}
                       />
@@ -1008,8 +1040,11 @@ export function DesktopView({
                         {focusedDay.dateStr}
                       </span>
                       <span>
-                        <strong>Fiber:</strong> {focusedDay.fiber}g ·{' '}
-                        <strong>Sugar:</strong> {focusedDay.sugar}g ·{' '}
+                        <strong>Fiber:</strong> {focusedDay.fiber}g
+                        {focusedDay.suppFiber > 0
+                          ? ` (${focusedDay.foodFiber}g + ${focusedDay.suppFiber}g supp)`
+                          : ''}{' '}
+                        · <strong>Sugar:</strong> {focusedDay.sugar}g ·{' '}
                         <strong>Water:</strong> {focusedDay.water} oz
                       </span>
                       <span>
@@ -1323,6 +1358,8 @@ export function DesktopView({
                         );
                       }
                       const m = item.data;
+                      const qty = safeNum(m.quantity) || 1;
+                      const nutrBadge = formatNutritionBadge(m.nutritionSnapshot);
                       return (
                         <li
                           key={`m-${m.id}-${idx}`}
@@ -1333,7 +1370,12 @@ export function DesktopView({
                           </span>
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-semibold text-slate-900 truncate">
-                              {m.medName}{' '}
+                              {m.medName}
+                              {qty > 1 && (
+                                <span className="ml-1 text-teal-700 font-extrabold">
+                                  × {qty}
+                                </span>
+                              )}{' '}
                               {m.dosage && (
                                 <span className="font-normal text-slate-500">
                                   · {m.dosage}
@@ -1342,6 +1384,11 @@ export function DesktopView({
                             </p>
                             <p className="text-[11px] text-slate-400">
                               {formatTime(m.timestamp)}
+                              {nutrBadge && (
+                                <span className="ml-1.5 text-emerald-700 font-semibold">
+                                  · {nutrBadge}
+                                </span>
+                              )}
                             </p>
                           </div>
                           <button

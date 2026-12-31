@@ -252,7 +252,11 @@ export default function App() {
           <GutLogTab selectedDateStr={selectedDateStr} onNotify={notify} />
         )}
         {activeTab === 'meds' && (
-          <MedsTab selectedDateStr={selectedDateStr} onNotify={notify} />
+          <MedsTab
+            selectedDateStr={selectedDateStr}
+            onNotify={notify}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
         )}
         {activeTab === 'trends' && <TrendsTab onNotify={notify} />}
       </main>

@@ -44,6 +44,13 @@ export interface BowelLog {
   notes?: string;
 }
 
+export interface SupplementNutrition {
+  fiber: number;
+  sugar: number;
+  carbs: number;
+  calories: number;
+}
+
 export interface Medication {
   id?: number;
   name: string;
@@ -51,6 +58,9 @@ export interface Medication {
   scheduleType: MedScheduleType;
   active: boolean;
   notes?: string;
+  nutritionPerDose?: SupplementNutrition;
+  isMultivitamin?: boolean;
+  micronutrients?: string[];
 }
 
 export interface MedLog {
@@ -60,6 +70,10 @@ export interface MedLog {
   dosage: string;
   timestamp: number;
   dateStr: string;
+  quantity?: number;
+  nutritionSnapshot?: SupplementNutrition;
+  isMultivitamin?: boolean;
+  micronutrientsSnapshot?: string[];
 }
 
 export interface WaterLog {

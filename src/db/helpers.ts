@@ -223,6 +223,7 @@ export async function loadSampleData(): Promise<void> {
     scheduleType: 'daily',
     active: true,
     notes: 'Take in the evening with water',
+    micronutrients: ['Magnesium 400mg'],
   });
   const fiberId = await db.medications.add({
     name: 'Psyllium Husk Fiber',
@@ -230,6 +231,7 @@ export async function loadSampleData(): Promise<void> {
     scheduleType: 'daily',
     active: true,
     notes: 'Mix in at least 12 oz water',
+    nutritionPerDose: { fiber: 4, sugar: 0, carbs: 5, calories: 20 },
   });
   const probId = await db.medications.add({
     name: 'Daily Probiotic',
@@ -237,6 +239,7 @@ export async function loadSampleData(): Promise<void> {
     scheduleType: 'daily',
     active: true,
     notes: 'Morning with breakfast',
+    micronutrients: ['Probiotic'],
   });
   const miralaxId = await db.medications.add({
     name: 'Miralax',
@@ -347,6 +350,8 @@ export async function loadSampleData(): Promise<void> {
         dosage: '1 cap',
         dateStr,
         timestamp: timestampForDateStr(dateStr, 8, 5),
+        quantity: 1,
+        micronutrientsSnapshot: ['Probiotic'],
       });
       medRows.push({
         medId: fiberId,
@@ -354,6 +359,8 @@ export async function loadSampleData(): Promise<void> {
         dosage: '5g',
         dateStr,
         timestamp: timestampForDateStr(dateStr, 12, 15),
+        quantity: 1,
+        nutritionSnapshot: { fiber: 4, sugar: 0, carbs: 5, calories: 20 },
       });
       if (!isToday) {
         medRows.push({
@@ -362,6 +369,8 @@ export async function loadSampleData(): Promise<void> {
           dosage: '400mg',
           dateStr,
           timestamp: timestampForDateStr(dateStr, 21, 0),
+          quantity: 1,
+          micronutrientsSnapshot: ['Magnesium 400mg'],
         });
       }
     }

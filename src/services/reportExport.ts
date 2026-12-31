@@ -2,6 +2,11 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { db } from '../db/database';
 import { getDatesBetween, formatTime } from '../utils/dateUtils';
+import {
+  formatNutritionBadge,
+  safeNum,
+  sumMedLogNutrition,
+} from '../utils/supplementNutrition';
 import { getBristolInfo } from '../components/BristolIcons';
 
 const DISCLAIMER =
@@ -41,16 +46,23 @@ async function gatherRangeData(startDateStr: string, endDateStr: string) {
     const dayWaters = waters.filter((w) => w.dateStr === dateStr);
     const dayBowels = bowels.filter((b) => b.dateStr === dateStr);
     const dayMeds = medLogs.filter((m) => m.dateStr === dateStr);
+    const supp = sumMedLogNutrition(dayMeds);
+    const foodFiber = round1(dayFoods.reduce((s, f) => s + safeNum(f.fiber), 0));
+    const suppFiber = supp.fiber;
 
     return {
       dateStr,
-      calories: Math.round(dayFoods.reduce((s, f) => s + f.calories, 0)),
-      carbs: round1(dayFoods.reduce((s, f) => s + f.carbs, 0)),
-      fiber: round1(dayFoods.reduce((s, f) => s + f.fiber, 0)),
-      sugar: round1(dayFoods.reduce((s, f) => s + f.sugar, 0)),
-      protein: round1(dayFoods.reduce((s, f) => s + f.protein, 0)),
-      fat: round1(dayFoods.reduce((s, f) => s + f.fat, 0)),
-      waterOz: round1(dayWaters.reduce((s, w) => s + w.ounces, 0)),
+      calories: Math.round(
+        dayFoods.reduce((s, f) => s + safeNum(f.calories), 0) + supp.calories,
+      ),
+      carbs: round1(dayFoods.reduce((s, f) => s + safeNum(f.carbs), 0) + supp.carbs),
+      foodFiber,
+      suppFiber,
+      fiber: round1(foodFiber + suppFiber),
+      sugar: round1(dayFoods.reduce((s, f) => s + safeNum(f.sugar), 0) + supp.sugar),
+      protein: round1(dayFoods.reduce((s, f) => s + safeNum(f.protein), 0)),
+      fat: round1(dayFoods.reduce((s, f) => s + safeNum(f.fat), 0)),
+      waterOz: round1(dayWaters.reduce((s, w) => s + safeNum(w.ounces), 0)),
       bmCount: dayBowels.length,
       bmTypes: dayBowels.map((b) => `T${b.bristolType}`).join(', ') || '—',
       medCount: dayMeds.length,
@@ -75,6 +87,8 @@ async function gatherRangeData(startDateStr: string, endDateStr: string) {
   const summary = {
     daysInRange: dates.length,
     daysTracked: activeDays.length,
+    avgFoodFiber: round1(activeDays.reduce((s, d) => s + d.foodFiber, 0) / denom),
+    avgSuppFiber: round1(activeDays.reduce((s, d) => s + d.suppFiber, 0) / denom),
     avgFiber: round1(activeDays.reduce((s, d) => s + d.fiber, 0) / denom),
     avgSugar: round1(activeDays.reduce((s, d) => s + d.sugar, 0) / denom),
     avgCarbs: round1(activeDays.reduce((s, d) => s + d.carbs, 0) / denom),
@@ -131,7 +145,14 @@ export async function exportDoctorPdf(
     margin: { left: margin, right: margin },
     head: [['Metric', 'Value', 'Metric', 'Value']],
     body: [
-      ['Avg Daily Fiber', `${summary.avgFiber} g`, 'Total Bowel Movements', `${summary.totalBms}`],
+      [
+        'Avg Daily Fiber',
+        summary.avgSuppFiber > 0
+          ? `${summary.avgFiber} g (${summary.avgFoodFiber}g food + ${summary.avgSuppFiber}g supp)`
+          : `${summary.avgFiber} g`,
+        'Total Bowel Movements',
+        `${summary.totalBms}`,
+      ],
       ['Avg Daily Sugar', `${summary.avgSugar} g`, 'Type 1–2 (Hard / Constipated)', `${summary.pctHard}%`],
       ['Avg Daily Carbs', `${summary.avgCarbs} g`, 'Type 3–4 (Ideal / Normal)', `${summary.pctIdeal}%`],
       ['Avg Daily Water', `${summary.avgWater} oz`, 'Type 5–7 (Loose / Diarrhea)', `${summary.pctLoose}%`],
@@ -166,18 +187,26 @@ export async function exportDoctorPdf(
   autoTable(doc, {
     startY: y,
     margin: { left: margin, right: margin },
-    head: [['Name', 'Dosage', 'Schedule', 'Notes']],
+    head: [['Name', 'Dosage', 'Schedule', 'Nutrition / Micros', 'Notes']],
     body: activeMeds.length
-      ? activeMeds.map((m) => [
-          m.name,
-          m.dosage || '—',
-          m.scheduleType === 'daily' ? 'Daily' : 'As Needed',
-          m.notes || '—',
-        ])
-      : [['No active medications or supplements recorded', '', '', '']],
+      ? activeMeds.map((m) => {
+          const extras: string[] = [];
+          if (m.isMultivitamin) extras.push('Multivitamin');
+          const nBadge = formatNutritionBadge(m.nutritionPerDose);
+          if (nBadge) extras.push(`${nBadge}/dose`);
+          if (m.micronutrients?.length) extras.push(m.micronutrients.join(', '));
+          return [
+            m.name,
+            m.dosage || '—',
+            m.scheduleType === 'daily' ? 'Daily' : 'As Needed',
+            extras.join(' | ') || '—',
+            m.notes || '—',
+          ];
+        })
+      : [['No active medications or supplements recorded', '', '', '', '']],
     theme: 'striped',
-    headStyles: { fillColor: [15, 118, 110], fontSize: 9 },
-    styles: { fontSize: 8.5, cellPadding: 4.5 },
+    headStyles: { fillColor: [15, 118, 110], fontSize: 8.5 },
+    styles: { fontSize: 8, cellPadding: 4 },
   });
 
   y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 80) + 22;
@@ -198,7 +227,7 @@ export async function exportDoctorPdf(
     head: [['Date', 'Fiber (g)', 'Sugar (g)', 'Carbs (g)', 'Cal', 'Water (oz)', 'BMs', 'Bristol']],
     body: daily.map((d) => [
       d.dateStr,
-      `${d.fiber}`,
+      d.suppFiber > 0 ? `${d.fiber} (${d.foodFiber}+${d.suppFiber}s)` : `${d.fiber}`,
       `${d.sugar}`,
       `${d.carbs}`,
       `${d.calories}`,
@@ -370,23 +399,30 @@ export async function exportCsvReport(
   }
 
   for (const m of medLogs) {
+    const qty = safeNum(m.quantity) || 1;
+    const snap = m.nutritionSnapshot;
+    const microParts: string[] = [];
+    if (m.isMultivitamin) microParts.push('Multivitamin');
+    if (m.micronutrientsSnapshot?.length) {
+      microParts.push(...m.micronutrientsSnapshot);
+    }
     lines.push(
       [
         'MEDICATION',
         m.dateStr,
         formatTime(m.timestamp),
-        m.medName,
-        '',
-        '',
-        '',
-        '',
+        qty > 1 ? `${m.medName} x${qty}` : m.medName,
+        snap ? safeNum(snap.calories) : '',
+        snap ? safeNum(snap.carbs) : '',
+        snap ? safeNum(snap.fiber) : '',
+        snap ? safeNum(snap.sugar) : '',
         '',
         '',
         '',
         '',
         m.dosage,
-        '',
-        '',
+        `qty:${qty}`,
+        microParts.join('; '),
       ]
         .map(csvCell)
         .join(','),
