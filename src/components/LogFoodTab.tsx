@@ -9,12 +9,14 @@ import {
   Search,
   Sparkles,
   Trash2,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { db } from '../db/database';
 import type { DraftFoodReview, SavedMeal } from '../db/types';
 import { BarcodeScanner } from './BarcodeScanner';
 import { LabelOcrScanner } from './LabelOcrScanner';
 import { AiPhotoLogger } from './AiPhotoLogger';
+import { MenuScanner } from './MenuScanner';
 import { FoodReviewCard } from './FoodReviewCard';
 import {
   formatDisplayDate,
@@ -22,7 +24,7 @@ import {
   timestampForDateStr,
 } from '../utils/dateUtils';
 
-type InputMode = 'none' | 'barcode' | 'ocr' | 'ai_photo';
+type InputMode = 'none' | 'barcode' | 'ocr' | 'ai_photo' | 'menu';
 
 interface LogFoodTabProps {
   selectedDateStr: string;
@@ -208,7 +210,41 @@ export function LogFoodTab({
         </button>
       </div>
 
+      {/* MenuFit-Style Restaurant Menu Scanner Banner */}
+      <button
+        type="button"
+        onClick={() => setMode(mode === 'menu' ? 'none' : 'menu')}
+        className={`w-full flex items-center gap-3 p-3.5 rounded-2xl border text-left transition-all ${
+          mode === 'menu'
+            ? 'border-teal-600 bg-teal-50 ring-2 ring-teal-200'
+            : 'border-teal-200 bg-gradient-to-r from-teal-50 to-emerald-50 hover:border-teal-400 shadow-sm'
+        }`}
+      >
+        <span className="p-2.5 rounded-xl bg-teal-700 text-white shrink-0">
+          <UtensilsCrossed className="w-5 h-5" />
+        </span>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-extrabold text-slate-900">
+            Scan Restaurant Menu
+          </p>
+          <p className="text-xs text-teal-800">
+            Best Matches · Healthify swaps · What to Skip (tailored to today&apos;s goals)
+          </p>
+        </div>
+        <span className="px-2 py-0.5 rounded-full bg-white border border-teal-200 text-[10px] font-bold text-teal-800 uppercase shrink-0">
+          New
+        </span>
+      </button>
+
       {/* Active Input Panel */}
+      {mode === 'menu' && (
+        <MenuScanner
+          selectedDateStr={selectedDateStr}
+          onResult={(d) => setDraft(d)}
+          onOpenSettings={onOpenSettings}
+          onClose={() => setMode('none')}
+        />
+      )}
       {mode === 'barcode' && (
         <BarcodeScanner
           selectedDateStr={selectedDateStr}
