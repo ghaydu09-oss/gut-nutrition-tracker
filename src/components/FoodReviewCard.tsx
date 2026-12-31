@@ -60,8 +60,12 @@ export function FoodReviewCard({ draft, onCancel, onSaved }: FoodReviewCardProps
   const [name, setName] = useState(draft.name);
   const [mealType, setMealType] = useState<MealType>(draft.mealType);
   const [timestamp, setTimestamp] = useState(draft.timestamp);
-  const [servings, setServings] = useState(draft.servings || 1);
+  const [servingsText, setServingsText] = useState(String(draft.servings || 1));
   const [baseMacros, setBaseMacros] = useState<MacroTotals>(draft.baseMacros);
+  const [editingField, setEditingField] = useState<{
+    key: keyof MacroTotals;
+    raw: string;
+  } | null>(null);
   const [notes, setNotes] = useState(draft.notes);
   const [saveToFavorites, setSaveToFavorites] = useState(false);
   const [aiItems, setAiItems] = useState<AiMealItem[]>(draft.aiItems ?? []);
@@ -70,14 +74,44 @@ export function FoodReviewCard({ draft, onCancel, onSaved }: FoodReviewCardProps
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const parsedServings = parseFloat(servingsText);
+  const servings =
+    Number.isFinite(parsedServings) && parsedServings > 0 ? parsedServings : 1;
+
   const displayedMacros = scaleMacros(baseMacros, servings);
 
+  const setServingsPreset = (value: number) => {
+    const clean = Math.max(0.25, Math.round(value * 100) / 100);
+    setEditingField(null);
+    setServingsText(String(clean));
+  };
+
+  const handleServingsChange = (raw: string) => {
+    if (raw === '' || /^\d*\.?\d*$/.test(raw)) {
+      setEditingField(null);
+      setServingsText(raw);
+    }
+  };
+
+  const handleServingsBlur = () => {
+    const n = parseFloat(servingsText);
+    if (!Number.isFinite(n) || n <= 0) {
+      setServingsText('1');
+    } else {
+      setServingsText(String(Math.round(n * 100) / 100));
+    }
+  };
+
   const updateDisplayedMacro = (key: keyof MacroTotals, raw: string) => {
-    const num = Math.max(0, parseFloat(raw) || 0);
+    setEditingField({ key, raw });
+    if (raw === '' || raw === '.') return;
+    const num = Math.max(0, parseFloat(raw));
+    if (!Number.isFinite(num)) return;
     const s = servings > 0 ? servings : 1;
+    // Store exact unrounded ratio to prevent drift when toggling servings.
     setBaseMacros((prev) => ({
       ...prev,
-      [key]: key === 'calories' ? num / s : round1(num / s),
+      [key]: num / s,
     }));
   };
 
@@ -250,30 +284,54 @@ export function FoodReviewCard({ draft, onCancel, onSaved }: FoodReviewCardProps
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
+        {/* Servings (full width for comfortable mobile typing & tapping) */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-slate-600">
               Servings Multiplier
             </label>
-            <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-medium text-teal-700">
+              Scales all nutrition totals below
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center rounded-xl border border-slate-300 bg-white overflow-hidden shrink-0">
+              <button
+                type="button"
+                onClick={() => setServingsPreset(servings - 0.25)}
+                className="px-3 py-2 text-base font-bold text-slate-700 hover:bg-slate-100 active:bg-slate-200 border-r border-slate-200"
+                aria-label="Decrease servings"
+              >
+                −
+              </button>
               <input
-                type="number"
+                type="text"
                 inputMode="decimal"
-                step="0.25"
-                min="0.1"
-                value={servings}
-                onChange={(e) => setServings(Math.max(0.1, parseFloat(e.target.value) || 1))}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                value={servingsText}
+                onChange={(e) => handleServingsChange(e.target.value)}
+                onBlur={handleServingsBlur}
+                aria-label="Servings"
+                className="w-14 py-2 text-center text-sm font-bold text-slate-900 focus:outline-none focus:bg-teal-50/40"
               />
-              {[0.5, 1, 2].map((preset) => (
+              <button
+                type="button"
+                onClick={() => setServingsPreset(servings + 0.25)}
+                className="px-3 py-2 text-base font-bold text-slate-700 hover:bg-slate-100 active:bg-slate-200 border-l border-slate-200"
+                aria-label="Increase servings"
+              >
+                +
+              </button>
+            </div>
+            <div className="flex-1 grid grid-cols-4 gap-1.5">
+              {[0.5, 1, 1.5, 2].map((preset) => (
                 <button
                   key={preset}
                   type="button"
-                  onClick={() => setServings(preset)}
-                  className={`px-2 py-2 rounded-lg text-xs font-semibold border shrink-0 ${
-                    servings === preset
-                      ? 'bg-teal-100 text-teal-800 border-teal-300'
-                      : 'bg-slate-50 text-slate-600 border-slate-200'
+                  onClick={() => setServingsPreset(preset)}
+                  className={`py-2 rounded-xl text-xs font-bold border transition-colors ${
+                    Math.abs(servings - preset) < 0.001
+                      ? 'bg-teal-700 text-white border-teal-700'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                   }`}
                 >
                   {preset}×
@@ -281,17 +339,19 @@ export function FoodReviewCard({ draft, onCancel, onSaved }: FoodReviewCardProps
               ))}
             </div>
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Date &amp; Time
-            </label>
-            <input
-              type="datetime-local"
-              value={toDateTimeLocalValue(timestamp)}
-              onChange={(e) => setTimestamp(fromDateTimeLocalValue(e.target.value))}
-              className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-teal-500"
-            />
-          </div>
+        </div>
+
+        {/* Date & Time */}
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">
+            Date &amp; Time
+          </label>
+          <input
+            type="datetime-local"
+            value={toDateTimeLocalValue(timestamp)}
+            onChange={(e) => setTimestamp(fromDateTimeLocalValue(e.target.value))}
+            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-teal-500"
+          />
         </div>
 
         {/* Nutrition Fields */}
@@ -315,12 +375,26 @@ export function FoodReviewCard({ draft, onCancel, onSaved }: FoodReviewCardProps
                   {label}
                 </label>
                 <input
-                  type="number"
+                  type="text"
                   inputMode="decimal"
-                  step={key === 'calories' ? '1' : '0.1'}
-                  min="0"
-                  value={displayedMacros[key]}
-                  onChange={(e) => updateDisplayedMacro(key, e.target.value)}
+                  value={
+                    editingField?.key === key
+                      ? editingField.raw
+                      : String(displayedMacros[key])
+                  }
+                  onFocus={() =>
+                    setEditingField({
+                      key,
+                      raw: displayedMacros[key] === 0 ? '' : String(displayedMacros[key]),
+                    })
+                  }
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '' || /^\d*\.?\d*$/.test(raw)) {
+                      updateDisplayedMacro(key, raw);
+                    }
+                  }}
+                  onBlur={() => setEditingField(null)}
                   className="w-full bg-transparent text-base font-bold text-slate-900 focus:outline-none"
                 />
               </div>
