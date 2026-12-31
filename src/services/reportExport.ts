@@ -26,13 +26,14 @@ function csvCell(val: unknown): string {
 
 async function gatherRangeData(startDateStr: string, endDateStr: string) {
   const dates = getDatesBetween(startDateStr, endDateStr);
-  const [foods, bowels, meds, medLogs, waters, weights] = await Promise.all([
+  const [foods, bowels, meds, medLogs, waters, weights, healthMetrics] = await Promise.all([
     db.foodLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
     db.bowelLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
     db.medications.toArray(),
     db.medLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
     db.waterLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
     db.weightLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
+    db.healthMetrics.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
   ]);
 
   foods.sort((a, b) => a.timestamp - b.timestamp);
@@ -46,6 +47,7 @@ async function gatherRangeData(startDateStr: string, endDateStr: string) {
     const dayWaters = waters.filter((w) => w.dateStr === dateStr);
     const dayBowels = bowels.filter((b) => b.dateStr === dateStr);
     const dayMeds = medLogs.filter((m) => m.dateStr === dateStr);
+    const hm = healthMetrics.find((h) => h.dateStr === dateStr);
     const supp = sumMedLogNutrition(dayMeds);
     const foodFiber = round1(dayFoods.reduce((s, f) => s + safeNum(f.fiber), 0));
     const suppFiber = supp.fiber;
@@ -63,12 +65,21 @@ async function gatherRangeData(startDateStr: string, endDateStr: string) {
       protein: round1(dayFoods.reduce((s, f) => s + safeNum(f.protein), 0)),
       fat: round1(dayFoods.reduce((s, f) => s + safeNum(f.fat), 0)),
       waterOz: round1(dayWaters.reduce((s, w) => s + safeNum(w.ounces), 0)),
+      steps: hm?.steps ?? null,
+      sleepHours: hm?.sleepHours ?? null,
       bmCount: dayBowels.length,
       bmTypes: dayBowels.map((b) => `T${b.bristolType}`).join(', ') || '—',
       medCount: dayMeds.length,
       hasLogs: dayFoods.length > 0 || dayWaters.length > 0 || dayBowels.length > 0 || dayMeds.length > 0,
     };
   });
+
+  const stepValues = healthMetrics
+    .map((h) => h.steps)
+    .filter((v): v is number => typeof v === 'number' && v > 0);
+  const sleepValues = healthMetrics
+    .map((h) => h.sleepHours)
+    .filter((v): v is number => typeof v === 'number' && v > 0);
 
   const activeDays = daily.filter((d) => d.hasLogs);
   const denom = Math.max(1, activeDays.length);
@@ -100,6 +111,12 @@ async function gatherRangeData(startDateStr: string, endDateStr: string) {
     pctLoose: totalBms ? Math.round((looseCount / totalBms) * 100) : 0,
     latestWeight,
     weightDelta,
+    avgSteps: stepValues.length
+      ? Math.round(stepValues.reduce((s, v) => s + v, 0) / stepValues.length)
+      : null,
+    avgSleepHours: sleepValues.length
+      ? round1(sleepValues.reduce((s, v) => s + v, 0) / sleepValues.length)
+      : null,
   };
 
   return { dates, foods, bowels, meds, medLogs, waters, weights, daily, summary };
@@ -165,6 +182,16 @@ export async function exportDoctorPdf(
           ? `${summary.weightDelta > 0 ? '+' : ''}${summary.weightDelta} lb`
           : '—',
       ],
+      ...(summary.avgSteps !== null || summary.avgSleepHours !== null
+        ? [
+            [
+              'Avg Daily Steps',
+              summary.avgSteps !== null ? summary.avgSteps.toLocaleString() : '—',
+              'Avg Nightly Sleep',
+              summary.avgSleepHours !== null ? `${summary.avgSleepHours} h` : '—',
+            ],
+          ]
+        : []),
     ],
     theme: 'grid',
     headStyles: { fillColor: [15, 118, 110], fontSize: 9 },
@@ -319,6 +346,8 @@ export async function exportCsvReport(
       'protein_g',
       'fat_g',
       'water_oz',
+      'steps',
+      'sleep_h',
       'bristol_type',
       'tags_or_dosage',
       'source_or_schedule',
@@ -340,6 +369,8 @@ export async function exportCsvReport(
         d.protein,
         d.fat,
         d.waterOz,
+        d.steps ?? '',
+        d.sleepHours ?? '',
         d.bmTypes,
         `BMs:${d.bmCount}`,
         `Meds:${d.medCount}`,
@@ -365,6 +396,8 @@ export async function exportCsvReport(
         f.fat,
         '',
         '',
+        '',
+        '',
         f.mealType,
         f.source,
         f.notes ?? '',
@@ -381,6 +414,8 @@ export async function exportCsvReport(
         b.dateStr,
         formatTime(b.timestamp),
         getBristolInfo(b.bristolType).label,
+        '',
+        '',
         '',
         '',
         '',
@@ -420,6 +455,8 @@ export async function exportCsvReport(
         '',
         '',
         '',
+        '',
+        '',
         m.dosage,
         `qty:${qty}`,
         microParts.join('; '),
@@ -447,6 +484,8 @@ export async function exportCsvReport(
         '',
         '',
         '',
+        w.source ?? '',
+        '',
       ]
         .map(csvCell)
         .join(','),
@@ -460,6 +499,8 @@ export async function exportCsvReport(
         wt.dateStr,
         formatTime(wt.timestamp),
         `${wt.weightLbs} lb`,
+        '',
+        '',
         '',
         '',
         '',

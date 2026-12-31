@@ -10,6 +10,19 @@ export type WeightSource = 'manual' | 'apple_health' | 'renpho_csv' | 'shortcut'
 
 export type WeightUnit = 'lb' | 'kg';
 
+export type HealthMetricSource = 'shortcut' | 'xml_export' | 'manual';
+
+export interface HealthMetric {
+  id?: number;
+  dateStr: string;
+  waterOz?: number;
+  steps?: number;
+  sleepHours?: number;
+  weightLbs?: number;
+  source: HealthMetricSource;
+  updatedAt: number;
+}
+
 export interface MacroTotals {
   calories: number;
   carbs: number;
@@ -81,6 +94,7 @@ export interface WaterLog {
   timestamp: number;
   dateStr: string;
   ounces: number;
+  source?: 'manual' | 'apple_health';
 }
 
 export interface WeightLog {
@@ -117,7 +131,7 @@ export interface AiMealEstimate {
 
 export interface BackupPayload {
   app: 'GutTracker';
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   exportedAt: string;
   data: {
     foodLogs: FoodLog[];
@@ -127,6 +141,7 @@ export interface BackupPayload {
     medLogs: MedLog[];
     waterLogs: WaterLog[];
     weightLogs?: WeightLog[];
+    healthMetrics?: HealthMetric[];
     userGoals: UserGoals[];
   };
 }

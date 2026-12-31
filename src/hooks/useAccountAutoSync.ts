@@ -172,6 +172,7 @@ export function useAccountAutoSync(params: {
       db.medLogs,
       db.waterLogs,
       db.weightLogs,
+      db.healthMetrics,
       db.userGoals,
     ];
 

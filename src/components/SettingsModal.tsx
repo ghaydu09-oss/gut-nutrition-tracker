@@ -53,6 +53,7 @@ import {
   syncAccountNow,
   type AuthSession,
 } from '../services/authService';
+import { AppleHealthImportCard } from './AppleHealthImportCard';
 
 interface SettingsModalProps {
   open: boolean;
@@ -855,6 +856,9 @@ export function SettingsModal({
               </p>
             </div>
           </section>
+
+          {/* Apple Health Import */}
+          <AppleHealthImportCard onNotify={onNotify} />
 
           {/* Backup & Restore */}
           <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">

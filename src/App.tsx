@@ -31,6 +31,10 @@ import {
   importWeightRecords,
   parseShortcutWeightText,
 } from './services/weightImport';
+import {
+  parseAppleHealthPayload,
+  upsertAppleHealthDays,
+} from './services/appleHealth';
 import { TodayTab } from './components/TodayTab';
 import { LogFoodTab } from './components/LogFoodTab';
 import { GutLogTab } from './components/GutLogTab';
@@ -190,6 +194,41 @@ export default function App() {
         }
       })();
     }
+  }, []);
+
+  // Automatic URL-hash receiver for Apple Health Shortcuts (#health-import=<payload>)
+  useEffect(() => {
+    const processHealthImportHash = () => {
+      const hash = window.location.hash;
+      if (!hash.startsWith('#health-import=')) return;
+      const rawPayload = hash.slice('#health-import='.length);
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search,
+      );
+      if (!rawPayload.trim()) {
+        setToast('Apple Health import link was empty.');
+        return;
+      }
+      void (async () => {
+        try {
+          const days = parseAppleHealthPayload(rawPayload);
+          const res = await upsertAppleHealthDays(days, 'shortcut');
+          setToast(res.summaryText);
+        } catch (err) {
+          setToast(
+            err instanceof Error
+              ? err.message
+              : 'Could not import Apple Health data.',
+          );
+        }
+      })();
+    };
+
+    processHealthImportHash();
+    window.addEventListener('hashchange', processHealthImportHash);
+    return () => window.removeEventListener('hashchange', processHealthImportHash);
   }, []);
 
   useEffect(() => {

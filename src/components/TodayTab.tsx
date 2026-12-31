@@ -5,6 +5,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Droplets,
+  Footprints,
+  Moon,
   Pencil,
   Pill,
   Plus,
@@ -194,6 +196,10 @@ export function TodayTab({
       () => db.medLogs.where('dateStr').equals(selectedDateStr).toArray(),
       [selectedDateStr],
     ) ?? [];
+  const dayHealthMetric = useLiveQuery(
+    () => db.healthMetrics.where('dateStr').equals(selectedDateStr).first(),
+    [selectedDateStr],
+  );
 
   const foodTotals = foods.reduce(
     (acc, f) => ({
@@ -536,6 +542,25 @@ export function TodayTab({
           </p>
         </div>
       </div>
+
+      {/* Subtle Apple Health Activity & Sleep Badges */}
+      {(dayHealthMetric?.steps !== undefined ||
+        dayHealthMetric?.sleepHours !== undefined) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {dayHealthMetric?.steps !== undefined && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200/80 text-rose-800 text-[11px] font-semibold">
+              <Footprints className="w-3.5 h-3.5" />
+              {dayHealthMetric.steps.toLocaleString()} steps
+            </span>
+          )}
+          {dayHealthMetric?.sleepHours !== undefined && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-800 text-[11px] font-semibold">
+              <Moon className="w-3.5 h-3.5" />
+              {dayHealthMetric.sleepHours}h sleep
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Micros & Supplements Strip (hidden when nothing logged) */}
       {(loggedMicros.hasMultivitamin || loggedMicros.tags.length > 0) && (

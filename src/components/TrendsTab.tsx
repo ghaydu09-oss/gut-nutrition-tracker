@@ -16,7 +16,9 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Footprints,
   Loader2,
+  Moon,
   Pill,
   Plus,
   Scale,
@@ -49,6 +51,8 @@ type ExportRangePreset = '7d' | '14d' | '30d' | 'custom';
 export function TrendsTab({ onNotify }: TrendsTabProps) {
   const [windowDays, setWindowDays] = useState<7 | 14>(14);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [showSteps, setShowSteps] = useState(false);
+  const [showSleep, setShowSleep] = useState(false);
   const [exportPreset, setExportPreset] = useState<ExportRangePreset>('14d');
   const today = getLocalDateStr();
   const [customStart, setCustomStart] = useState(shiftDateStr(today, -13));
@@ -89,6 +93,11 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
   const rangeWeights =
     useLiveQuery(
       () => db.weightLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
+      [startDateStr, endDateStr],
+    ) ?? [];
+  const rangeHealth =
+    useLiveQuery(
+      () => db.healthMetrics.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
       [startDateStr, endDateStr],
     ) ?? [];
   const allLatestWeights =
@@ -161,6 +170,7 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
       const water = Math.round(dw.reduce((s, w) => s + safeNum(w.ounces), 0) * 10) / 10;
       const prnCount = dm.filter((m) => prnMedIds.has(m.medId)).length;
       const micros = extractLoggedMicronutrients(dm);
+      const hm = rangeHealth.find((h) => h.dateStr === dateStr);
       return {
         dateStr,
         label: formatShortDate(dateStr),
@@ -169,6 +179,8 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
         fiber,
         sugar,
         water,
+        steps: hm?.steps ?? null,
+        sleepHours: hm?.sleepHours ?? null,
         bowels: dbm,
         meds: dm,
         prnCount,
@@ -176,7 +188,11 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
         hasData: df.length > 0 || dw.length > 0 || dbm.length > 0 || dm.length > 0,
       };
     });
-  }, [dates, foods, waters, bowels, medLogs, prnMedIds]);
+  }, [dates, foods, waters, bowels, medLogs, rangeHealth, prnMedIds]);
+
+  const hasAnyHealthOverlayData = rangeHealth.some(
+    (h) => h.steps !== undefined || h.sleepHours !== undefined,
+  );
 
   const activeDays = daySeries.filter((d) => d.hasData);
   const denom = Math.max(1, activeDays.length);
@@ -289,10 +305,38 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
 
       {/* Dual Correlation Chart + Marker Strip */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900">
             Fiber &amp; Water vs. Bowel Movements ({windowDays}d)
           </h3>
+          {hasAnyHealthOverlayData && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowSteps((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border text-[11px] font-semibold transition-colors ${
+                  showSteps
+                    ? 'bg-rose-50 border-rose-300 text-rose-800'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Footprints className="w-3 h-3" />
+                {showSteps ? 'Steps' : '+ Steps'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSleep((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border text-[11px] font-semibold transition-colors ${
+                  showSleep
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-800'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Moon className="w-3 h-3" />
+                {showSleep ? 'Sleep' : '+ Sleep'}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="w-full h-56">
@@ -320,6 +364,12 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
                 tickLine={false}
                 unit="oz"
               />
+              <YAxis
+                yAxisId="steps"
+                hide
+                domain={[0, (dataMax: number) => Math.max(2000, Math.ceil((dataMax || 0) * 1.15))]}
+              />
+              <YAxis yAxisId="sleep" hide domain={[0, 12]} />
               <Tooltip
                 contentStyle={{
                   borderRadius: '12px',
@@ -353,6 +403,34 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
                 radius={[4, 4, 0, 0]}
                 maxBarSize={18}
               />
+              {showSteps && (
+                <Line
+                  yAxisId="steps"
+                  type="monotone"
+                  dataKey="steps"
+                  name="Steps"
+                  stroke="#e11d48"
+                  strokeWidth={2}
+                  dot={{ r: 3.5, fill: '#e11d48', stroke: '#fff', strokeWidth: 1.5 }}
+                  activeDot={{ r: 5 }}
+                  connectNulls
+                  isAnimationActive={false}
+                />
+              )}
+              {showSleep && (
+                <Line
+                  yAxisId="sleep"
+                  type="monotone"
+                  dataKey="sleepHours"
+                  name="Sleep (h)"
+                  stroke="#6366f1"
+                  strokeWidth={2}
+                  dot={{ r: 3.5, fill: '#6366f1', stroke: '#fff', strokeWidth: 1.5 }}
+                  activeDot={{ r: 5 }}
+                  connectNulls
+                  isAnimationActive={false}
+                />
+              )}
             </ComposedChart>
           </ResponsiveContainer>
         </div>
@@ -442,6 +520,21 @@ export function TrendsTab({ onNotify }: TrendsTabProps) {
                   : ''}{' '}
                 · {focusedDay.sugar}g sugar · {focusedDay.water} oz water
               </p>
+              {(focusedDay.steps !== null || focusedDay.sleepHours !== null) && (
+                <p className="text-slate-600">
+                  <strong>Apple Health:</strong>{' '}
+                  {[
+                    focusedDay.steps !== null
+                      ? `${focusedDay.steps.toLocaleString()} steps`
+                      : null,
+                    focusedDay.sleepHours !== null
+                      ? `${focusedDay.sleepHours}h sleep`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
               <p className="text-slate-600">
                 <strong>BMs:</strong>{' '}
                 {focusedDay.bowels.length

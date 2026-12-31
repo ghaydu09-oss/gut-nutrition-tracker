@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import type {
   BowelLog,
   FoodLog,
+  HealthMetric,
   Medication,
   MedLog,
   SavedMeal,
@@ -18,6 +19,7 @@ export class GutTrackerDB extends Dexie {
   medLogs!: Table<MedLog, number>;
   waterLogs!: Table<WaterLog, number>;
   weightLogs!: Table<WeightLog, number>;
+  healthMetrics!: Table<HealthMetric, number>;
   userGoals!: Table<UserGoals, string>;
 
   constructor() {
@@ -41,6 +43,18 @@ export class GutTrackerDB extends Dexie {
       medLogs: '++id, medId, timestamp, dateStr',
       waterLogs: '++id, timestamp, dateStr',
       weightLogs: '++id, timestamp, dateStr, source',
+      userGoals: 'key',
+    });
+
+    this.version(3).stores({
+      foodLogs: '++id, timestamp, dateStr, name, mealType, source',
+      savedMeals: '++id, name',
+      bowelLogs: '++id, timestamp, dateStr, bristolType',
+      medications: '++id, name, scheduleType, active',
+      medLogs: '++id, medId, timestamp, dateStr',
+      waterLogs: '++id, timestamp, dateStr',
+      weightLogs: '++id, timestamp, dateStr, source',
+      healthMetrics: '++id, &dateStr',
       userGoals: 'key',
     });
   }

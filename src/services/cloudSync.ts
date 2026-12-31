@@ -3,6 +3,7 @@ import type {
   BackupPayload,
   BowelLog,
   FoodLog,
+  HealthMetric,
   Medication,
   MedLog,
   SavedMeal,
@@ -254,6 +255,30 @@ export function mergeBackupPayloads(
     (s) => `${s.name.trim().toLowerCase()}|${s.calories}`,
   );
 
+  const healthMap = new Map<string, HealthMetric>();
+  for (const h of [...(local.data.healthMetrics ?? []), ...(remote.data.healthMetrics ?? [])]) {
+    const existing = healthMap.get(h.dateStr);
+    if (!existing) {
+      healthMap.set(h.dateStr, { ...h });
+      continue;
+    }
+    const localNewer = (h.updatedAt ?? 0) >= (existing.updatedAt ?? 0);
+    const primary = localNewer ? h : existing;
+    const secondary = localNewer ? existing : h;
+    healthMap.set(h.dateStr, {
+      ...secondary,
+      ...primary,
+      waterOz: primary.waterOz ?? secondary.waterOz,
+      steps: primary.steps ?? secondary.steps,
+      sleepHours: primary.sleepHours ?? secondary.sleepHours,
+      weightLbs: primary.weightLbs ?? secondary.weightLbs,
+      updatedAt: Math.max(existing.updatedAt ?? 0, h.updatedAt ?? 0),
+    });
+  }
+  const healthMetrics: HealthMetric[] = Array.from(healthMap.values()).sort((a, b) =>
+    a.dateStr.localeCompare(b.dateStr),
+  );
+
   const localGoals = local.data.userGoals ?? [];
   const remoteGoals = remote.data.userGoals ?? [];
   const userGoals: UserGoals[] = localGoals.length ? localGoals : remoteGoals;
@@ -264,13 +289,14 @@ export function mergeBackupPayloads(
 
   return {
     app: 'GutTracker',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     data: {
       foodLogs: reindex(foodLogs),
       bowelLogs: reindex(bowelLogs),
       waterLogs: reindex(waterLogs),
       weightLogs: reindex(weightLogs),
+      healthMetrics: reindex(healthMetrics),
       medications: reindex(medications),
       medLogs: reindex(medLogs),
       savedMeals: reindex(savedMeals),

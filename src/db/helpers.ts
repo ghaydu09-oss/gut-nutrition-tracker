@@ -4,6 +4,7 @@ import type {
   BowelLog,
   BristolType,
   FoodLog,
+  HealthMetric,
   MealType,
   MedLog,
   SavedMeal,
@@ -38,6 +39,7 @@ export async function exportBackupJson(): Promise<BackupPayload> {
     medLogs,
     waterLogs,
     weightLogs,
+    healthMetrics,
     userGoals,
   ] = await Promise.all([
     db.foodLogs.toArray(),
@@ -47,12 +49,13 @@ export async function exportBackupJson(): Promise<BackupPayload> {
     db.medLogs.toArray(),
     db.waterLogs.toArray(),
     db.weightLogs.toArray(),
+    db.healthMetrics.toArray(),
     db.userGoals.toArray(),
   ]);
 
   return {
     app: 'GutTracker',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     data: {
       foodLogs,
@@ -62,6 +65,7 @@ export async function exportBackupJson(): Promise<BackupPayload> {
       medLogs,
       waterLogs,
       weightLogs,
+      healthMetrics,
       userGoals,
     },
   };
@@ -90,6 +94,7 @@ export async function importBackupJson(payload: BackupPayload): Promise<void> {
       db.medLogs,
       db.waterLogs,
       db.weightLogs,
+      db.healthMetrics,
       db.userGoals,
     ],
     async () => {
@@ -101,6 +106,7 @@ export async function importBackupJson(payload: BackupPayload): Promise<void> {
         db.medLogs.clear(),
         db.waterLogs.clear(),
         db.weightLogs.clear(),
+        db.healthMetrics.clear(),
         db.userGoals.clear(),
       ]);
 
@@ -125,6 +131,9 @@ export async function importBackupJson(payload: BackupPayload): Promise<void> {
       if (Array.isArray(payload.data.weightLogs) && payload.data.weightLogs.length) {
         await db.weightLogs.bulkPut(payload.data.weightLogs);
       }
+      if (Array.isArray(payload.data.healthMetrics) && payload.data.healthMetrics.length) {
+        await db.healthMetrics.bulkPut(payload.data.healthMetrics);
+      }
       if (Array.isArray(payload.data.userGoals) && payload.data.userGoals.length) {
         await db.userGoals.bulkPut(payload.data.userGoals);
       } else {
@@ -145,6 +154,7 @@ export async function clearAllData(): Promise<void> {
       db.medLogs,
       db.waterLogs,
       db.weightLogs,
+      db.healthMetrics,
       db.userGoals,
     ],
     async () => {
@@ -156,6 +166,7 @@ export async function clearAllData(): Promise<void> {
         db.medLogs.clear(),
         db.waterLogs.clear(),
         db.weightLogs.clear(),
+        db.healthMetrics.clear(),
         db.userGoals.clear(),
       ]);
       await db.userGoals.put(DEFAULT_GOALS);
@@ -418,4 +429,27 @@ export async function loadSampleData(): Promise<void> {
     };
   });
   await db.weightLogs.bulkAdd(weightRows);
+
+  // 14 days of Apple Health steps & sleep (lower steps/sleep on constipated days)
+  const sampleSteps = [
+    4120, 3850, 4490, 7210, 8640, 9120, 6830,
+    6450, 3920, 7540, 8280, 9450, 8710, 7420,
+  ];
+  const sampleSleep = [
+    5.8, 5.5, 6.1, 7.2, 7.8, 7.6, 6.8,
+    6.4, 5.9, 7.1, 7.5, 8.0, 7.4, 7.2,
+  ];
+  const healthRows: HealthMetric[] = sampleSteps.map((steps, idx) => {
+    const offset = idx - (sampleSteps.length - 1);
+    const dateStr = shiftDateStr(today, offset);
+    return {
+      dateStr,
+      steps,
+      sleepHours: sampleSleep[idx],
+      weightLbs: sampleWeights[idx],
+      source: 'shortcut',
+      updatedAt: Date.now(),
+    };
+  });
+  await db.healthMetrics.bulkPut(healthRows);
 }
