@@ -1,0 +1,185 @@
+import { useEffect, useState } from 'react';
+import {
+  BarChart3,
+  CalendarDays,
+  HeartPulse,
+  Pill,
+  Settings,
+  UtensilsCrossed,
+  WifiOff,
+} from 'lucide-react';
+import { ensureDefaultGoals } from './db/helpers';
+import { getLocalDateStr } from './utils/dateUtils';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import {
+  importWeightRecords,
+  parseShortcutWeightText,
+} from './services/weightImport';
+import { TodayTab } from './components/TodayTab';
+import { LogFoodTab } from './components/LogFoodTab';
+import { GutLogTab } from './components/GutLogTab';
+import { MedsTab } from './components/MedsTab';
+import { TrendsTab } from './components/TrendsTab';
+import { SettingsModal } from './components/SettingsModal';
+
+type TabId = 'today' | 'food' | 'gut' | 'meds' | 'trends';
+
+const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof CalendarDays }> = [
+  { id: 'today', label: 'Today', icon: CalendarDays },
+  { id: 'food', label: 'Food', icon: UtensilsCrossed },
+  { id: 'gut', label: 'Gut', icon: HeartPulse },
+  { id: 'meds', label: 'Pills', icon: Pill },
+  { id: 'trends', label: 'Trends', icon: BarChart3 },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('today');
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(() =>
+    getLocalDateStr(),
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const isOnline = useOnlineStatus();
+
+  useEffect(() => {
+    void ensureDefaultGoals();
+    // Auto-import weights passed by an iOS Apple Shortcut (?weight= or ?weights=)
+    const params = new URLSearchParams(window.location.search);
+    const shortcutParam = params.get('weights') || params.get('weight');
+    if (shortcutParam) {
+      window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+      void (async () => {
+        try {
+          const parsed = parseShortcutWeightText(shortcutParam);
+          const { added, skipped } = await importWeightRecords(parsed);
+          setToast(
+            `Shortcut synced ${added} weight(s)${skipped ? ` (${skipped} skipped)` : ''}`,
+          );
+        } catch (err) {
+          setToast(
+            err instanceof Error ? err.message : 'Could not import shortcut weight',
+          );
+        }
+      })();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const notify = (msg: string) => setToast(msg);
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      {/* Sticky Top Header */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 safe-pt">
+        <div className="max-w-lg mx-auto px-4 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={`${import.meta.env.BASE_URL}favicon.svg`}
+              alt="GutTracker logo"
+              className="w-8 h-8 rounded-xl shrink-0"
+            />
+            <div className="min-w-0">
+              <h1 className="text-base font-extrabold tracking-tight text-slate-900 truncate">
+                Gut &amp; Nutrition
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                <WifiOff className="w-3 h-3" />
+                Offline
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="p-2 rounded-xl text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors"
+              aria-label="Open Settings"
+            >
+              <Settings className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 w-full max-w-lg mx-auto px-4 pt-4 main-pb">
+        {activeTab === 'today' && (
+          <TodayTab
+            selectedDateStr={selectedDateStr}
+            onDateChange={setSelectedDateStr}
+            onNotify={notify}
+            onGoToLogFood={() => setActiveTab('food')}
+            onGoToGutLog={() => setActiveTab('gut')}
+          />
+        )}
+        {activeTab === 'food' && (
+          <LogFoodTab
+            selectedDateStr={selectedDateStr}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onNotify={notify}
+          />
+        )}
+        {activeTab === 'gut' && (
+          <GutLogTab selectedDateStr={selectedDateStr} onNotify={notify} />
+        )}
+        {activeTab === 'meds' && (
+          <MedsTab selectedDateStr={selectedDateStr} onNotify={notify} />
+        )}
+        {activeTab === 'trends' && <TrendsTab onNotify={notify} />}
+      </main>
+
+      {/* Toast Banner */}
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-full bg-slate-900 text-white text-xs font-semibold shadow-lg whitespace-nowrap max-w-[92vw] truncate">
+          {toast}
+        </div>
+      )}
+
+      {/* Fixed Bottom Navigation */}
+      <nav
+        aria-label="Primary"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-pb"
+      >
+        <div className="max-w-lg mx-auto grid grid-cols-5 h-16">
+          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                  active ? 'text-teal-700' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <span
+                  className={`px-3 py-1 rounded-full transition-colors ${
+                    active ? 'bg-teal-50' : ''
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                </span>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Settings Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onNotify={notify}
+      />
+    </div>
+  );
+}

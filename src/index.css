@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+      "Helvetica Neue", Arial, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  body {
+    overscroll-behavior-y: contain;
+  }
+
+  button,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+}
+
+.safe-pb {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+.main-pb {
+  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
+}
+
+/* Override html5-qrcode default styling for clean mobile UI */
+#barcode-reader {
+  border: none !important;
+}
+
+#barcode-reader video {
+  border-radius: 0.75rem;
+  width: 100% !important;
+  object-fit: cover;
+}
