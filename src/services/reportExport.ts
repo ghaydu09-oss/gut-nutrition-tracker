@@ -224,15 +224,20 @@ export async function exportDoctorPdf(
 
   y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 100) + 22;
 
-  // Optional Training & Body Progress block in Muscle Gain mode
-  if (goals.goalMode === 'muscle_gain') {
+  // Training & Body Progress summary (included whenever workouts or measurements exist)
+  const hasWorkoutOrMeasurements =
+    bodyMeasurements.length > 0 ||
+    healthMetrics.some(
+      (h) => (h.workoutMinutes ?? 0) > 0 || (h.workoutCalories ?? 0) > 0,
+    );
+  if (hasWorkoutOrMeasurements) {
     if (y > pageHeight - 130) {
       doc.addPage();
       y = 48;
     }
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
-    doc.text('Training & Body Progress (Build Muscle Mode)', margin, y);
+    doc.text('Training & Body Progress', margin, y);
     y += 8;
 
     let workoutDays = 0;

@@ -327,7 +327,6 @@ export function TodayTab({
   const fuelTargets = computeDailyFuelTargets(goals, dayHealthMetric);
   const healthSummary = dayHealthMetric ? formatDaySummary(dayHealthMetric) : '';
   const showPostWorkoutNudge =
-    fuelTargets.isMuscleMode &&
     fuelTargets.workoutMinutes > 0 &&
     nudgeDismissedDate !== selectedDateStr &&
     (totals.protein < fuelTargets.proteinGoal ||
@@ -753,86 +752,36 @@ export function TodayTab({
         </div>
       )}
 
-      {fuelTargets.isMuscleMode ? (
-        <>
-          {/* Build Muscle Fuel Gauge Cards */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <FuelGaugeCard
-              label="Calories (Fuel)"
-              value={totals.calories}
-              target={fuelTargets.todayCalorieTarget}
-              unit="kcal"
-              barColor="bg-teal-600"
-              trackColor="bg-teal-100"
-              subLabel={
-                fuelTargets.workoutBonusKcal > 0
-                  ? `Base ${fuelTargets.baseCalories} + ${fuelTargets.dailySurplusKcal} surplus + ${fuelTargets.workoutBonusKcal} workout`
-                  : `Base ${fuelTargets.baseCalories} + ${fuelTargets.dailySurplusKcal} surplus`
-              }
-            />
-            <FuelGaugeCard
-              label="Protein (Floor)"
-              value={totals.protein}
-              target={fuelTargets.proteinGoal}
-              unit="g"
-              barColor="bg-indigo-600"
-              trackColor="bg-indigo-100"
-              helperNote={formatProteinPacing(totals.protein, fuelTargets.proteinGoal)}
-            />
-            <FuelGaugeCard
-              label="Carbs (Energy)"
-              value={totals.carbs}
-              target={fuelTargets.todayCarbTarget}
-              unit="g"
-              barColor="bg-sky-600"
-              trackColor="bg-sky-100"
-              subLabel={
-                fuelTargets.workoutBonusCarbs > 0
-                  ? `Base ${fuelTargets.baseCarbs}g + ${fuelTargets.workoutBonusCarbs}g workout`
-                  : `Base ${fuelTargets.baseCarbs}g`
-              }
-            />
-            <FuelGaugeCard
-              label="Fat (Min)"
-              value={totals.fat}
-              target={fuelTargets.fatGoal}
-              unit="g"
-              barColor="bg-amber-500"
-              trackColor="bg-amber-100"
-              helperNote={
-                totals.fat >= fuelTargets.fatGoal
-                  ? 'Healthy fats target met'
-                  : `${Math.round((fuelTargets.fatGoal - totals.fat) * 10) / 10}g left today`
-              }
-            />
-          </div>
-
-          {/* Gut Health Essentials kept front & center */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <ProgressRingCard
-              label="Fiber"
-              value={totals.fiber}
-              goal={goals.fiberGoal}
-              unit="g"
-              stroke="#059669"
-              track="#d1fae5"
-              subBreakdown={
-                suppTotals.fiber > 0
-                  ? `${Math.round(foodTotals.fiber * 10) / 10}g food + ${suppTotals.fiber}g supps`
-                  : undefined
-              }
-            />
-            <ProgressRingCard
-              label="Water"
-              value={waterTotal}
-              goal={goals.waterGoal}
-              unit="oz"
-              stroke="#0891b2"
-              track="#cffafe"
-            />
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 px-3 py-2 flex items-center justify-between text-xs shadow-sm">
+      {/* Gut Health & Hydration (Always Visible) */}
+      <div className="space-y-2">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-0.5">
+          Gut Health &amp; Hydration
+        </p>
+        <div className="grid grid-cols-2 gap-2.5">
+          <ProgressRingCard
+            label="Fiber"
+            value={totals.fiber}
+            goal={goals.fiberGoal}
+            unit="g"
+            stroke="#059669"
+            track="#d1fae5"
+            subBreakdown={
+              suppTotals.fiber > 0
+                ? `${Math.round(foodTotals.fiber * 10) / 10}g food + ${suppTotals.fiber}g supps`
+                : undefined
+            }
+          />
+          <ProgressRingCard
+            label="Water"
+            value={waterTotal}
+            goal={goals.waterGoal}
+            unit="oz"
+            stroke="#0891b2"
+            track="#cffafe"
+          />
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 px-3 py-2 shadow-sm space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-slate-600">Sugar (soft limit)</span>
             <span
               className={`font-bold ${
@@ -840,91 +789,82 @@ export function TodayTab({
               }`}
             >
               {Math.round(totals.sugar * 10) / 10}g / {goals.sugarLimit}g
+              {suppTotals.sugar > 0
+                ? ` (${Math.round(foodTotals.sugar * 10) / 10} + ${suppTotals.sugar}s)`
+                : ''}
             </span>
           </div>
-        </>
-      ) : (
-        <>
-          {/* 2x2 Summary Rings (Gut & Maintain Mode) */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <ProgressRingCard
-              label="Fiber"
-              value={totals.fiber}
-              goal={goals.fiberGoal}
-              unit="g"
-              stroke="#059669"
-              track="#d1fae5"
-              subBreakdown={
-                suppTotals.fiber > 0
-                  ? `${Math.round(foodTotals.fiber * 10) / 10}g food + ${suppTotals.fiber}g supps`
-                  : undefined
-              }
-            />
-            <ProgressRingCard
-              label="Sugar"
-              value={totals.sugar}
-              goal={goals.sugarLimit}
-              unit="g"
-              stroke="#d97706"
-              track="#fef3c7"
-              isLimit
-              subBreakdown={
-                suppTotals.sugar > 0
-                  ? `${Math.round(foodTotals.sugar * 10) / 10}g food + ${suppTotals.sugar}g supps`
-                  : undefined
-              }
-            />
-            <ProgressRingCard
-              label="Carbs"
-              value={totals.carbs}
-              goal={goals.carbsGoal}
-              unit="g"
-              stroke="#0284c7"
-              track="#e0f2fe"
-              subBreakdown={
-                suppTotals.carbs > 0
-                  ? `${Math.round(foodTotals.carbs * 10) / 10}g food + ${suppTotals.carbs}g supps`
-                  : undefined
-              }
-            />
-            <ProgressRingCard
-              label="Water"
-              value={waterTotal}
-              goal={goals.waterGoal}
-              unit="oz"
-              stroke="#0891b2"
-              track="#cffafe"
+          <div className="w-full h-1.5 rounded-full bg-amber-100 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${
+                totals.sugar > goals.sugarLimit ? 'bg-amber-600' : 'bg-amber-400'
+              }`}
+              style={{
+                width: `${Math.min(100, Math.round((totals.sugar / Math.max(1, goals.sugarLimit)) * 100))}%`,
+              }}
             />
           </div>
+        </div>
+      </div>
 
-          {/* Secondary Macro Summary */}
-          <div className="grid grid-cols-3 gap-2 bg-white rounded-2xl border border-slate-200 px-3 py-2.5 text-center shadow-sm">
-            <div>
-              <p className="text-[11px] font-medium text-slate-500">Calories</p>
-              <p className="text-sm font-bold text-slate-900">
-                {Math.round(totals.calories)} kcal
-              </p>
-              {suppTotals.calories > 0 && (
-                <p className="text-[10px] text-teal-700 font-medium">
-                  +{suppTotals.calories} supps
-                </p>
-              )}
-            </div>
-            <div className="border-x border-slate-100">
-              <p className="text-[11px] font-medium text-slate-500">Protein</p>
-              <p className="text-sm font-bold text-slate-900">
-                {Math.round(totals.protein * 10) / 10} g
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] font-medium text-slate-500">Fat</p>
-              <p className="text-sm font-bold text-slate-900">
-                {Math.round(totals.fat * 10) / 10} g
-              </p>
-            </div>
-          </div>
-        </>
-      )}
+      {/* Muscle & Growth Fuel (Always Visible) */}
+      <div className="space-y-2">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-0.5">
+          Muscle &amp; Growth Fuel
+        </p>
+        <div className="grid grid-cols-2 gap-2.5">
+          <FuelGaugeCard
+            label="Calories (Fuel)"
+            value={totals.calories}
+            target={fuelTargets.todayCalorieTarget}
+            unit="kcal"
+            barColor="bg-teal-600"
+            trackColor="bg-teal-100"
+            subLabel={
+              fuelTargets.workoutBonusKcal > 0
+                ? `Base ${fuelTargets.baseCalories} + ${fuelTargets.dailySurplusKcal} surplus + ${fuelTargets.workoutBonusKcal} workout`
+                : fuelTargets.dailySurplusKcal > 0
+                  ? `Base ${fuelTargets.baseCalories} + ${fuelTargets.dailySurplusKcal} surplus`
+                  : `Base ${fuelTargets.baseCalories} kcal`
+            }
+          />
+          <FuelGaugeCard
+            label="Protein (Floor)"
+            value={totals.protein}
+            target={fuelTargets.proteinGoal}
+            unit="g"
+            barColor="bg-indigo-600"
+            trackColor="bg-indigo-100"
+            helperNote={formatProteinPacing(totals.protein, fuelTargets.proteinGoal)}
+          />
+          <FuelGaugeCard
+            label="Carbs (Energy)"
+            value={totals.carbs}
+            target={fuelTargets.todayCarbTarget}
+            unit="g"
+            barColor="bg-sky-600"
+            trackColor="bg-sky-100"
+            subLabel={
+              fuelTargets.workoutBonusCarbs > 0
+                ? `Base ${fuelTargets.baseCarbs}g + ${fuelTargets.workoutBonusCarbs}g workout`
+                : `Base ${fuelTargets.baseCarbs}g`
+            }
+          />
+          <FuelGaugeCard
+            label="Fat (Min)"
+            value={totals.fat}
+            target={fuelTargets.fatGoal}
+            unit="g"
+            barColor="bg-amber-500"
+            trackColor="bg-amber-100"
+            helperNote={
+              totals.fat >= fuelTargets.fatGoal
+                ? 'Healthy fats target met'
+                : `${Math.round((fuelTargets.fatGoal - totals.fat) * 10) / 10}g left today`
+            }
+          />
+        </div>
+      </div>
 
       {/* Activity, Sleep & Quick-Log Workout Row */}
       <div className="flex flex-wrap items-center gap-2">

@@ -203,19 +203,9 @@ export function SettingsModal({
     workoutEatBackPct: Math.min(100, Math.max(50, Number(workoutEatBackPct) || 100)),
   });
 
-  const handleSwitchGoalMode = async (nextMode: GoalMode) => {
-    setGoalMode(nextMode);
-    await db.userGoals.put(buildGoalsRecord(nextMode));
-    onNotify(
-      nextMode === 'muscle_gain'
-        ? 'Switched to Build Muscle (Fuel Mode)'
-        : 'Switched to Gut & Maintain Mode',
-    );
-  };
-
   const handleSaveGoals = async () => {
     await db.userGoals.put(buildGoalsRecord());
-    onNotify('Goals & training settings saved');
+    onNotify('Goals & fuel targets saved');
   };
 
   const handleSaveAi = () => {
@@ -519,149 +509,117 @@ export function SettingsModal({
             )}
           </section>
 
-          {/* Goal & Training Mode */}
+          {/* Muscle & Growth Fuel Targets (Always Shown Alongside Gut Health) */}
           <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
             <div className="flex items-center gap-2">
-              <Dumbbell className="w-4 h-4 text-teal-700" />
+              <Dumbbell className="w-4 h-4 text-emerald-700" />
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Goal &amp; Training Mode
+                  Muscle &amp; Growth Fuel Targets
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Switch instantly without losing any logs
+                  Always shown alongside your Gut Health rings — no switching needed
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => void handleSwitchGoalMode('gut_maintain')}
-                className={`py-2 px-2 rounded-lg text-xs font-bold transition-colors ${
-                  goalMode === 'gut_maintain'
-                    ? 'bg-white text-teal-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-800'
-                }`}
-              >
-                Gut &amp; Maintain
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSwitchGoalMode('muscle_gain')}
-                className={`py-2 px-2 rounded-lg text-xs font-bold transition-colors ${
-                  goalMode === 'muscle_gain'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-800'
-                }`}
-              >
-                Build Muscle (Fuel)
-              </button>
-            </div>
-
-            {goalMode === 'muscle_gain' ? (
-              <div className="space-y-3 pt-1">
-                <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">
-                  Flips Calories, Protein, Carbs &amp; Fat into <strong>&ldquo;hit at least&rdquo; fuel gauges</strong> that reward meeting targets instead of warning when slightly over. Fiber &amp; Water stay minimums; Sugar stays a soft limit.
-                </p>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Base Maintenance (kcal)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={baseCalories}
-                      onChange={(e) => setBaseCalories(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Daily Lean Surplus (+kcal)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={dailySurplusKcal}
-                      onChange={(e) => setDailySurplusKcal(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Protein Floor (g)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={proteinGoal}
-                      onChange={(e) => setProteinGoal(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Fat Minimum (g)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={fatGoal}
-                      onChange={(e) => setFatGoal(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Base Carbs (g) — workout kcal adds carbs automatically
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={baseCarbs}
-                      onChange={(e) => setBaseCarbs(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                    />
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-700">
-                      Workout Eat-Back %
-                    </span>
-                    <span className="font-extrabold text-teal-800">
-                      {workoutEatBackPct}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={50}
-                    max={100}
-                    step={5}
-                    value={workoutEatBackPct}
-                    onChange={(e) => setWorkoutEatBackPct(Number(e.target.value))}
-                    className="w-full accent-teal-700"
-                  />
-                  <p className="text-[10px] text-slate-500">
-                    Adds {workoutEatBackPct}% of Apple Watch workout active calories to
-                    that day&apos;s Calorie &amp; Carb fuel targets (keeping protein steady).
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleSaveGoals()}
-                  className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold"
-                >
-                  Save Fuel Targets
-                </button>
+            <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 leading-relaxed">
+              Set <strong>Daily Lean Surplus</strong> to <strong>0</strong> to maintain
+              weight or <strong>+250 kcal</strong> for lean muscle growth. Apple Watch
+              workouts automatically add fuel to Calories &amp; Carbs.
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Base Maintenance (kcal)
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={baseCalories}
+                  onChange={(e) => setBaseCalories(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
               </div>
-            ) : (
-              <p className="text-xs text-slate-500">
-                Standard gut &amp; macro tracking mode. Switch to{' '}
-                <strong>Build Muscle (Fuel)</strong> for dynamic workout fueling targets.
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Daily Lean Surplus (+kcal)
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={dailySurplusKcal}
+                  onChange={(e) => setDailySurplusKcal(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Protein Floor (g)
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={proteinGoal}
+                  onChange={(e) => setProteinGoal(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Fat Minimum (g)
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={fatGoal}
+                  onChange={(e) => setFatGoal(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Base Carbs (g) — workout kcal adds carbs automatically
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={baseCarbs}
+                  onChange={(e) => setBaseCarbs(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-700">
+                  Workout Eat-Back %
+                </span>
+                <span className="font-extrabold text-teal-800">
+                  {workoutEatBackPct}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={50}
+                max={100}
+                step={5}
+                value={workoutEatBackPct}
+                onChange={(e) => setWorkoutEatBackPct(Number(e.target.value))}
+                className="w-full accent-teal-700"
+              />
+              <p className="text-[10px] text-slate-500">
+                Adds {workoutEatBackPct}% of Apple Watch workout active calories to
+                that day&apos;s Calorie &amp; Carb fuel targets (keeping protein steady).
               </p>
-            )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSaveGoals()}
+              className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold"
+            >
+              Save Fuel Targets
+            </button>
           </section>
 
           {/* Daily Goals & Units */}

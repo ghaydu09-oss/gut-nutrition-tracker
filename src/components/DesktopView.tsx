@@ -22,6 +22,7 @@ import {
   Clock,
   Cloud,
   Droplets,
+  Dumbbell,
   FileSpreadsheet,
   FileText,
   HeartPulse,
@@ -42,6 +43,7 @@ import {
   Utensils,
   UtensilsCrossed,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { db } from '../db/database';
 import { DEFAULT_GOALS } from '../db/helpers';
@@ -74,6 +76,8 @@ import {
 } from '../utils/supplementNutrition';
 import { exportCsvReport, exportDoctorPdf } from '../services/reportExport';
 import type { SyncStatus } from '../hooks/useAccountAutoSync';
+import { formatDaySummary, importAppleHealthText } from '../services/appleHealth';
+import { computeDailyFuelTargets, formatProteinPacing } from '../utils/muscleFuel';
 import { BristolSvg, getBristolInfo } from './BristolIcons';
 import { FoodReviewCard } from './FoodReviewCard';
 import { LogFoodTab } from './LogFoodTab';
@@ -142,6 +146,8 @@ export function DesktopView({
   const [weightImportOpen, setWeightImportOpen] = useState(false);
   const [showWeightForm, setShowWeightForm] = useState(false);
   const [weightInput, setWeightInput] = useState('');
+  const [healthSyncing, setHealthSyncing] = useState(false);
+  const [nudgeDismissedDate, setNudgeDismissedDate] = useState<string | null>(null);
 
   const today = getLocalDateStr();
   const rangeDates = useMemo(() => getDateRangeStrings(rangeDays, today), [rangeDays, today]);
@@ -172,6 +178,10 @@ export function DesktopView({
       () => db.medLogs.where('dateStr').equals(selectedDateStr).toArray(),
       [selectedDateStr],
     ) ?? [];
+  const dayHealthMetric = useLiveQuery(
+    () => db.healthMetrics.where('dateStr').equals(selectedDateStr).first(),
+    [selectedDateStr],
+  );
 
   const rangeFoods =
     useLiveQuery(
@@ -257,6 +267,34 @@ export function DesktopView({
     fat: Math.round(foodTotals.fat * 10) / 10,
   };
   const waterTotal = Math.round(dayWaters.reduce((s, w) => s + w.ounces, 0) * 10) / 10;
+  const fuelTargets = computeDailyFuelTargets(goals, dayHealthMetric);
+  const healthSummary = dayHealthMetric ? formatDaySummary(dayHealthMetric) : '';
+  const showPostWorkoutNudge =
+    fuelTargets.workoutMinutes > 0 &&
+    nudgeDismissedDate !== selectedDateStr &&
+    (totals.protein < fuelTargets.proteinGoal ||
+      totals.calories < fuelTargets.todayCalorieTarget);
+
+  const handleDesktopHealthClipboardSync = async () => {
+    setHealthSyncing(true);
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        onNotify('Clipboard is empty. Copy your Apple Health JSON first.');
+        return;
+      }
+      const res = await importAppleHealthText(text, 'Clipboard');
+      onNotify(res.summaryText);
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'Could not read Apple Health JSON from clipboard.',
+      );
+    } finally {
+      setHealthSyncing(false);
+    }
+  };
 
   const prnMedIds = useMemo(
     () => new Set(meds.filter((m) => m.scheduleType === 'as_needed').map((m) => m.id)),
@@ -725,6 +763,76 @@ export function DesktopView({
               </div>
             </div>
 
+            {/* Apple Health Sync Bar */}
+            {dayHealthMetric ? (
+              <div className="flex items-center justify-between gap-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl px-4 py-2.5 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+                  <p className="text-emerald-950 font-medium truncate">
+                    Apple Health synced at {formatTime(dayHealthMetric.updatedAt)}
+                    {healthSummary ? ` · ${healthSummary}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={healthSyncing}
+                  onClick={() => void handleDesktopHealthClipboardSync()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-800 font-semibold hover:bg-emerald-100 shrink-0 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${healthSyncing ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-2.5 text-xs shadow-sm">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-slate-300 shrink-0" />
+                  <span className="font-medium text-slate-600">
+                    {selectedDateStr === today
+                      ? 'Apple Health not synced today'
+                      : `Apple Health not synced (${formatShortDate(selectedDateStr)})`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={healthSyncing}
+                  onClick={() => void handleDesktopHealthClipboardSync()}
+                  className="px-3 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold disabled:opacity-50"
+                >
+                  {healthSyncing ? 'Syncing...' : 'Sync from Clipboard'}
+                </button>
+              </div>
+            )}
+
+            {/* Post-Workout Fuel Nudge */}
+            {showPostWorkoutNudge && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs text-emerald-950">
+                  <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <Dumbbell className="w-4 h-4" />
+                  </span>
+                  <p>
+                    <strong>
+                      {fuelTargets.workoutType || 'Workout'} logged ({fuelTargets.workoutMinutes} min
+                      {fuelTargets.workoutCalories > 0
+                        ? `, ${fuelTargets.workoutCalories} kcal`
+                        : ''}
+                      )
+                    </strong>{' '}
+                    — fuel recovery with ~25–30g protein + carbs.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNudgeDismissedDate(selectedDateStr)}
+                  className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-100 shrink-0"
+                  aria-label="Dismiss workout nudge"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {/* Row 1: 5 KPI Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
               {/* Fiber */}
@@ -908,6 +1016,99 @@ export function DesktopView({
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Row 1b: Muscle & Growth Fuel Gauges (Always Visible Alongside Gut Health) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {[
+                {
+                  label: 'Calories (Fuel)',
+                  val: Math.round(totals.calories),
+                  target: fuelTargets.todayCalorieTarget,
+                  unit: 'kcal',
+                  bar: 'bg-teal-600',
+                  track: 'bg-teal-100',
+                  note:
+                    fuelTargets.workoutBonusKcal > 0
+                      ? `Base ${fuelTargets.baseCalories} + ${fuelTargets.dailySurplusKcal} surplus + ${fuelTargets.workoutBonusKcal} workout`
+                      : fuelTargets.dailySurplusKcal > 0
+                        ? `Base ${fuelTargets.baseCalories} + ${fuelTargets.dailySurplusKcal} surplus`
+                        : `Base ${fuelTargets.baseCalories} kcal`,
+                },
+                {
+                  label: 'Protein (Floor)',
+                  val: Math.round(totals.protein * 10) / 10,
+                  target: fuelTargets.proteinGoal,
+                  unit: 'g',
+                  bar: 'bg-indigo-600',
+                  track: 'bg-indigo-100',
+                  note: formatProteinPacing(totals.protein, fuelTargets.proteinGoal),
+                },
+                {
+                  label: 'Carbs (Energy)',
+                  val: Math.round(totals.carbs * 10) / 10,
+                  target: fuelTargets.todayCarbTarget,
+                  unit: 'g',
+                  bar: 'bg-sky-600',
+                  track: 'bg-sky-100',
+                  note:
+                    fuelTargets.workoutBonusCarbs > 0
+                      ? `Base ${fuelTargets.baseCarbs}g + ${fuelTargets.workoutBonusCarbs}g workout`
+                      : `Base ${fuelTargets.baseCarbs}g`,
+                },
+                {
+                  label: 'Fat (Min)',
+                  val: Math.round(totals.fat * 10) / 10,
+                  target: fuelTargets.fatGoal,
+                  unit: 'g',
+                  bar: 'bg-amber-500',
+                  track: 'bg-amber-100',
+                  note:
+                    totals.fat >= fuelTargets.fatGoal
+                      ? 'Healthy fats target met'
+                      : `${Math.round((fuelTargets.fatGoal - totals.fat) * 10) / 10}g left today`,
+                },
+              ].map((g) => {
+                const met = g.val >= g.target;
+                const fillPct = Math.min(100, Math.round((g.val / Math.max(1, g.target)) * 100));
+                return (
+                  <div
+                    key={g.label}
+                    className={`bg-white rounded-2xl border shadow-sm p-4 space-y-2 ${
+                      met ? 'border-emerald-300' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-600">{g.label}</p>
+                      {met ? (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Met
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-bold text-slate-500">{fillPct}%</span>
+                      )}
+                    </div>
+                    <p className="text-xl font-extrabold text-slate-900">
+                      {g.val}
+                      <span className="text-xs font-semibold text-slate-400 ml-1">
+                        / {g.target} {g.unit}
+                      </span>
+                    </p>
+                    <div className={`h-2 rounded-full overflow-hidden ${g.track}`}>
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          met ? 'bg-emerald-500' : g.bar
+                        }`}
+                        style={{ width: `${fillPct}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] font-medium text-teal-700 leading-snug">
+                      {g.note}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
 
             {/* Row 2: Wide Correlation Chart + Meds / Last BM / Insights */}
