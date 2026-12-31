@@ -95,6 +95,8 @@ interface DesktopViewProps {
   syncing: boolean;
   onSyncNow: () => void;
   lastSyncedAt: string | null;
+  accountEmail?: string | null;
+  onOpenAuth?: () => void;
 }
 
 type TimelineItem =
@@ -126,6 +128,8 @@ export function DesktopView({
   syncing,
   onSyncNow,
   lastSyncedAt,
+  accountEmail,
+  onOpenAuth,
 }: DesktopViewProps) {
   const [section, setSection] = useState<DesktopSection>('overview');
   const [rangeDays, setRangeDays] = useState<7 | 14 | 30>(14);
@@ -520,12 +524,20 @@ export function DesktopView({
             ) : (
               <button
                 type="button"
-                onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold whitespace-nowrap"
+                onClick={onOpenAuth ?? onOpenSettings}
+                className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-semibold whitespace-nowrap"
               >
                 <Cloud className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden lg:inline">Link Phone</span>
+                <span className="hidden lg:inline">Sign In</span>
               </button>
+            )}
+            {accountEmail && (
+              <span
+                className="hidden xl:inline-block text-[11px] font-medium text-slate-500 max-w-[140px] truncate"
+                title={accountEmail}
+              >
+                {accountEmail}
+              </span>
             )}
             <button
               type="button"

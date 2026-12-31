@@ -3,6 +3,7 @@ import {
   BarChart3,
   CalendarDays,
   HeartPulse,
+  LogIn,
   Monitor,
   Pill,
   RefreshCw,
@@ -13,6 +14,14 @@ import {
 import { ensureDefaultGoals } from './db/helpers';
 import { getLocalDateStr } from './utils/dateUtils';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { useAccountAutoSync } from './hooks/useAccountAutoSync';
+import {
+  getAuthSession,
+  isGuestMode,
+  setGuestMode,
+  syncAccountNow,
+  type AuthSession,
+} from './services/authService';
 import { getSyncConfig, syncNow } from './services/cloudSync';
 import {
   importWeightRecords,
@@ -25,6 +34,7 @@ import { MedsTab } from './components/MedsTab';
 import { TrendsTab } from './components/TrendsTab';
 import { DesktopView } from './components/DesktopView';
 import { SettingsModal } from './components/SettingsModal';
+import { AuthScreen } from './components/AuthScreen';
 
 type TabId = 'today' | 'food' | 'gut' | 'meds' | 'trends';
 
@@ -44,6 +54,12 @@ function checkIsDesktopRoute(): boolean {
 
 export default function App() {
   const [isDesktopRoute, setIsDesktopRoute] = useState<boolean>(checkIsDesktopRoute);
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
+    getAuthSession(),
+  );
+  const [guest, setGuest] = useState<boolean>(() => isGuestMode());
+  const [forceAuthOpen, setForceAuthOpen] = useState(false);
+
   const [activeTab, setActiveTab] = useState<TabId>('today');
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() =>
     getLocalDateStr(),
@@ -53,7 +69,17 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [syncConfigState, setSyncConfigState] = useState(() => getSyncConfig());
   const isOnline = useOnlineStatus();
-  const syncEnabled = syncConfigState.enabled;
+  const accountSyncActive = Boolean(authSession);
+  const syncEnabled = accountSyncActive || syncConfigState.enabled;
+  const lastSyncedAt = authSession?.lastSyncedAt ?? syncConfigState.lastSyncedAt;
+
+  useAccountAutoSync({
+    enabled: accountSyncActive,
+    isOnline,
+    onSynced: (ts) => {
+      setAuthSession((prev) => (prev ? { ...prev, lastSyncedAt: ts } : prev));
+    },
+  });
 
   useEffect(() => {
     const onRouteChange = () => setIsDesktopRoute(checkIsDesktopRoute());
@@ -85,10 +111,13 @@ export default function App() {
 
   useEffect(() => {
     setSyncConfigState(getSyncConfig());
+    setAuthSession(getAuthSession());
+    setGuest(isGuestMode());
   }, [settingsOpen]);
 
+  // Legacy sync-code background pull (only when not using user account login)
   useEffect(() => {
-    if (getSyncConfig().enabled && navigator.onLine) {
+    if (!accountSyncActive && getSyncConfig().enabled && navigator.onLine) {
       setSyncing(true);
       void syncNow()
         .then(() => setSyncConfigState(getSyncConfig()))
@@ -97,14 +126,20 @@ export default function App() {
         })
         .finally(() => setSyncing(false));
     }
-  }, []);
+  }, [accountSyncActive]);
 
   const handleHeaderSync = async () => {
     setSyncing(true);
     try {
-      const res = await syncNow();
-      setSyncConfigState(getSyncConfig());
-      setToast(res.mergedRemote ? 'Synced with cloud vault' : 'Cloud backup updated');
+      if (accountSyncActive) {
+        const res = await syncAccountNow();
+        setAuthSession(getAuthSession());
+        setToast(res.mergedRemote ? 'Account synced across devices' : 'Account backup updated');
+      } else {
+        const res = await syncNow();
+        setSyncConfigState(getSyncConfig());
+        setToast(res.mergedRemote ? 'Synced with cloud vault' : 'Cloud backup updated');
+      }
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Sync failed');
     } finally {
@@ -137,11 +172,38 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2600);
+    const timer = window.setTimeout(() => setToast(null), 2800);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
   const notify = (msg: string) => setToast(msg);
+
+  const openAuthScreen = () => {
+    setSettingsOpen(false);
+    setForceAuthOpen(true);
+  };
+
+  if ((!authSession && !guest) || forceAuthOpen) {
+    return (
+      <AuthScreen
+        onAuthenticated={(session, isNew) => {
+          setAuthSession(session);
+          setGuest(false);
+          setForceAuthOpen(false);
+          setToast(
+            isNew
+              ? `Welcome, ${session.user.name}! Your account is ready.`
+              : `Signed in as ${session.user.name}`,
+          );
+        }}
+        onContinueGuest={() => {
+          setGuestMode(true);
+          setGuest(true);
+          setForceAuthOpen(false);
+        }}
+      />
+    );
+  }
 
   if (isDesktopRoute) {
     return (
@@ -156,7 +218,9 @@ export default function App() {
           syncEnabled={syncEnabled}
           syncing={syncing}
           onSyncNow={() => void handleHeaderSync()}
-          lastSyncedAt={syncConfigState.lastSyncedAt}
+          lastSyncedAt={lastSyncedAt}
+          accountEmail={authSession?.user.email ?? null}
+          onOpenAuth={openAuthScreen}
         />
         {toast && (
           <div className="fixed bottom-6 right-6 z-40 px-4 py-2.5 rounded-full bg-slate-900 text-white text-xs font-semibold shadow-lg whitespace-nowrap max-w-[92vw] truncate">
@@ -167,6 +231,12 @@ export default function App() {
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
           onNotify={notify}
+          onOpenAuth={openAuthScreen}
+          onSignedOut={() => {
+            setAuthSession(null);
+            setGuest(false);
+            setSettingsOpen(false);
+          }}
         />
       </>
     );
@@ -187,26 +257,44 @@ export default function App() {
               <h1 className="text-base font-extrabold tracking-tight text-slate-900 truncate">
                 Gut &amp; Nutrition
               </h1>
+              {authSession && (
+                <p className="text-[10px] font-medium text-teal-700 truncate leading-none">
+                  {authSession.user.name}
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {!isOnline && (
               <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
                 <WifiOff className="w-3 h-3" />
                 Offline
               </span>
             )}
-            {syncEnabled && (
+            {syncEnabled ? (
               <button
                 type="button"
                 disabled={syncing || !isOnline}
                 onClick={() => void handleHeaderSync()}
                 className="p-2 rounded-xl text-teal-700 hover:bg-teal-50 active:bg-teal-100 disabled:opacity-40 transition-colors"
                 aria-label="Sync now"
-                title="Sync encrypted data"
+                title={
+                  lastSyncedAt
+                    ? `Last synced: ${new Date(lastSyncedAt).toLocaleString()}`
+                    : 'Sync account data'
+                }
               >
                 <RefreshCw className={`w-5 h-5 ${syncing ? 'animate-spin' : ''}`} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openAuthScreen}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                Sign In
               </button>
             )}
             <button
@@ -304,6 +392,12 @@ export default function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onNotify={notify}
+        onOpenAuth={openAuthScreen}
+        onSignedOut={() => {
+          setAuthSession(null);
+          setGuest(false);
+          setSettingsOpen(false);
+        }}
       />
     </div>
   );

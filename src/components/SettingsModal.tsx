@@ -9,11 +9,14 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  LogIn,
+  LogOut,
   RefreshCw,
   ShieldCheck,
   Target,
   Trash2,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { db } from '../db/database';
@@ -44,14 +47,28 @@ import {
   syncNow,
   type CloudSyncConfig,
 } from '../services/cloudSync';
+import {
+  getAuthSession,
+  logoutAccount,
+  syncAccountNow,
+  type AuthSession,
+} from '../services/authService';
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   onNotify: (msg: string) => void;
+  onOpenAuth?: () => void;
+  onSignedOut?: () => void;
 }
 
-export function SettingsModal({ open, onClose, onNotify }: SettingsModalProps) {
+export function SettingsModal({
+  open,
+  onClose,
+  onNotify,
+  onOpenAuth,
+  onSignedOut,
+}: SettingsModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fiberGoal, setFiberGoal] = useState(DEFAULT_GOALS.fiberGoal);
   const [sugarLimit, setSugarLimit] = useState(DEFAULT_GOALS.sugarLimit);
@@ -73,10 +90,16 @@ export function SettingsModal({ open, onClose, onNotify }: SettingsModalProps) {
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [serverReady, setServerReady] = useState<boolean | null>(null);
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
+    getAuthSession(),
+  );
+  const [clearLocalOnLogout, setClearLocalOnLogout] = useState(true);
+  const [accountBusy, setAccountBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setAiConfig(getAiConfig());
+    setAuthSession(getAuthSession());
     const loadedSync = getSyncConfig();
     setSyncConfig(loadedSync);
     setTestResult(null);
@@ -351,6 +374,104 @@ export function SettingsModal({ open, onClose, onNotify }: SettingsModalProps) {
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* Account & Automatic Sync */}
+          <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-teal-700" />
+              <h3 className="text-sm font-bold text-slate-900">
+                Account &amp; Automatic Sync
+              </h3>
+            </div>
+
+            {authSession ? (
+              <div className="space-y-3">
+                <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 space-y-0.5">
+                  <p className="text-sm font-bold text-teal-950">
+                    {authSession.user.name}
+                  </p>
+                  <p className="text-xs text-teal-800">{authSession.user.email}</p>
+                  <p className="text-[11px] text-teal-700 pt-0.5">
+                    {authSession.lastSyncedAt
+                      ? `Last synced: ${new Date(authSession.lastSyncedAt).toLocaleString()}`
+                      : 'Auto-syncs whenever you log food, pills, water, or BMs'}
+                  </p>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={clearLocalOnLogout}
+                    onChange={(e) => setClearLocalOnLogout(e.target.checked)}
+                    className="w-4 h-4 rounded text-teal-700"
+                  />
+                  Clear this device&apos;s local cache on sign out (recommended on shared computers)
+                </label>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={accountBusy}
+                    onClick={async () => {
+                      setAccountBusy(true);
+                      try {
+                        await syncAccountNow();
+                        setAuthSession(getAuthSession());
+                        onNotify('Account synced across devices');
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Sync failed');
+                      } finally {
+                        setAccountBusy(false);
+                      }
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    {accountBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    Sync Now
+                  </button>
+                  <button
+                    type="button"
+                    disabled={accountBusy}
+                    onClick={async () => {
+                      setAccountBusy(true);
+                      try {
+                        await logoutAccount(clearLocalOnLogout);
+                        setAuthSession(null);
+                        onNotify('Signed out');
+                        onSignedOut?.();
+                      } finally {
+                        setAccountBusy(false);
+                      }
+                    }}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  You&apos;re currently using <strong>Offline / Guest mode</strong> on this
+                  device. Sign in or create a free account so your data follows you
+                  automatically across your phone and computer.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth?.()}
+                  className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center justify-center gap-2"
+                >
+                  <LogIn className="w-4 h-4" />
+                  Sign In / Create Account
+                </button>
+              </div>
+            )}
+          </section>
+
           {/* Daily Goals & Units */}
           <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
             <div className="flex items-center gap-2">
