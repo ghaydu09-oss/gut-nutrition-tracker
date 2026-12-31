@@ -98,13 +98,14 @@ type TimelineItem =
 const NAV_TABS: Array<{
   id: DesktopSection;
   label: string;
+  shortLabel: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'food', label: 'Log Food', icon: UtensilsCrossed },
-  { id: 'gut', label: 'Gut & Symptoms', icon: HeartPulse },
-  { id: 'meds', label: 'Pills', icon: Pill },
-  { id: 'trends', label: 'Trends & Export', icon: BarChart3 },
+  { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: LayoutDashboard },
+  { id: 'food', label: 'Log Food', shortLabel: 'Food', icon: UtensilsCrossed },
+  { id: 'gut', label: 'Gut & Symptoms', shortLabel: 'Gut', icon: HeartPulse },
+  { id: 'meds', label: 'Pills', shortLabel: 'Pills', icon: Pill },
+  { id: 'trends', label: 'Trends & Export', shortLabel: 'Trends', icon: BarChart3 },
 ];
 
 export function DesktopView({
@@ -412,18 +413,18 @@ export function DesktopView({
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Desktop Sticky Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-5 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 shrink-0">
+        <div className="max-w-7xl mx-auto px-4 lg:px-5 h-16 flex items-center justify-between gap-2 lg:gap-4">
+          <div className="flex items-center gap-2.5 shrink-0">
             <img
               src={`${import.meta.env.BASE_URL}favicon.svg`}
               alt="GutTracker logo"
-              className="w-9 h-9 rounded-xl"
+              className="w-8 h-8 lg:w-9 lg:h-9 rounded-xl"
             />
             <div className="flex items-center gap-2">
-              <h1 className="text-lg font-extrabold tracking-tight text-slate-900">
+              <h1 className="text-base lg:text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap">
                 Gut &amp; Nutrition
               </h1>
-              <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+              <span className="hidden xl:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
                 Desktop
               </span>
             </div>
@@ -431,33 +432,34 @@ export function DesktopView({
 
           <nav
             aria-label="Desktop primary"
-            className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl"
+            className="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl shrink-0"
           >
-            {NAV_TABS.map(({ id, label, icon: Icon }) => {
+            {NAV_TABS.map(({ id, label, shortLabel, icon: Icon }) => {
               const active = section === id;
               return (
                 <button
                   key={id}
                   type="button"
                   onClick={() => setSection(id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  className={`px-2.5 xl:px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                     active
                       ? 'bg-white text-teal-800 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  {label}
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="xl:hidden">{shortLabel}</span>
+                  <span className="hidden xl:inline">{label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
             {!isOnline && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold whitespace-nowrap">
                 <WifiOff className="w-3.5 h-3.5" />
-                Offline
+                <span className="hidden lg:inline">Offline</span>
               </span>
             )}
             {syncEnabled ? (
@@ -465,7 +467,7 @@ export function DesktopView({
                 type="button"
                 disabled={syncing || !isOnline}
                 onClick={onSyncNow}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-semibold disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
                 title={
                   lastSyncedAt
                     ? `Last synced: ${new Date(lastSyncedAt).toLocaleString()}`
@@ -481,20 +483,20 @@ export function DesktopView({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold whitespace-nowrap"
               >
-                <Cloud className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Link Phone</span>
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden lg:inline">Link Phone</span>
               </button>
             )}
             <button
               type="button"
               onClick={onSwitchToMobile}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap"
               title="Switch to Mobile View"
             >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Mobile View</span>
+              <Smartphone className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden lg:inline">Mobile</span>
             </button>
             <button
               type="button"
@@ -645,7 +647,7 @@ export function DesktopView({
             </div>
 
             {/* Row 1: 5 KPI Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
               {/* Fiber */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
                 <p className="text-xs font-semibold text-slate-500">Fiber</p>
