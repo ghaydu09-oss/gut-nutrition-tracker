@@ -209,19 +209,36 @@ function normalizeWorkoutTypeLabel(raw: string): string {
 function normalizeDayObject(obj: unknown): AppleHealthDayInput | null {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const rec = obj as Record<string, unknown>;
-  const dateStr = normalizeDateStr(rec.date ?? rec.dateStr);
-  if (!dateStr) return null;
+  const dateStr = normalizeDateStr(rec.date ?? rec.dateStr ?? rec.day) ?? getLocalDateStr();
 
-  const rawWater = toPositiveNumber(rec.waterOz ?? rec.water);
+  const rawWaterStr = typeof rec.waterOz === 'string' ? rec.waterOz : typeof rec.water === 'string' ? rec.water : '';
+  const rawWeightStr = typeof rec.weightLbs === 'string' ? rec.weightLbs : typeof rec.weight === 'string' ? rec.weight : '';
+
+  let rawWater = toPositiveNumber(rec.waterOz ?? rec.water);
+  if (rawWater !== undefined && /\bml\b/i.test(rawWaterStr)) {
+    rawWater = rawWater * ML_TO_OZ;
+  } else if (rawWater !== undefined && /\bl(?:iters?|itres?)?\b/i.test(rawWaterStr) && !/\bfl\b/i.test(rawWaterStr)) {
+    rawWater = rawWater * L_TO_OZ;
+  }
+
   const rawSteps = toPositiveNumber(rec.steps);
   const rawSleep = toPositiveNumber(rec.sleepHours ?? rec.sleep);
-  const rawWeight = toPositiveNumber(rec.weightLbs ?? rec.weight);
-  const rawWorkoutMin = toPositiveNumber(rec.workoutMinutes);
-  const rawWorkoutKcal = toPositiveNumber(rec.workoutCalories ?? rec.activeEnergy);
+
+  let rawWeight = toPositiveNumber(rec.weightLbs ?? rec.weight);
+  if (rawWeight !== undefined && /\bkg\b/i.test(rawWeightStr)) {
+    rawWeight = rawWeight * KG_TO_LB;
+  }
+
+  const rawWorkoutMin = toPositiveNumber(rec.workoutMinutes ?? rec.minutes);
+  const rawWorkoutKcal = toPositiveNumber(
+    rec.workoutCalories ?? rec.activeEnergy ?? rec.calories,
+  );
   const rawWorkoutType =
     typeof rec.workoutType === 'string' && rec.workoutType.trim()
       ? normalizeWorkoutTypeLabel(rec.workoutType)
-      : undefined;
+      : typeof rec.workout === 'string' && rec.workout.trim()
+        ? normalizeWorkoutTypeLabel(rec.workout)
+        : undefined;
 
   const day: AppleHealthDayInput = { dateStr };
   if (rawWater !== undefined && rawWater <= 500) {
@@ -260,6 +277,97 @@ function normalizeDayObject(obj: unknown): AppleHealthDayInput | null {
   return day;
 }
 
+function sanitizeShortcutsJson(text: string): string {
+  return text
+    // Fix blank variable outputs like `"waterOz": ,` or `"waterOz": }`
+    .replace(/:\s*(?=[,}\]])/g, ': null')
+    // Remove trailing commas before } or ]
+    .replace(/,\s*([}\]])/g, '$1');
+}
+
+function parseKeyValueLines(text: string): AppleHealthDayInput | null {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return null;
+
+  const map: Record<string, string> = {};
+  let matchedAnyKey = false;
+
+  for (const line of lines) {
+    const m = line.match(/^([a-zA-Z\s/_-]+?)\s*[:=]\s*(.*)$/);
+    if (!m) continue;
+    const rawKey = m[1].trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+    const rawVal = m[2].trim();
+    if (!rawVal) {
+      matchedAnyKey = true; // recognize valid blank line like "water:"
+      continue;
+    }
+
+    if (rawKey === 'date' || rawKey === 'day' || rawKey === 'datestr') {
+      map.date = rawVal;
+      matchedAnyKey = true;
+    } else if (rawKey === 'steps' || rawKey === 'step count' || rawKey === 'step') {
+      map.steps = rawVal;
+      matchedAnyKey = true;
+    } else if (
+      rawKey === 'calories' ||
+      rawKey === 'active energy' ||
+      rawKey === 'active calories' ||
+      rawKey === 'workoutcalories' ||
+      rawKey === 'workout calories' ||
+      rawKey === 'kcal' ||
+      rawKey === 'cal'
+    ) {
+      map.workoutCalories = rawVal;
+      matchedAnyKey = true;
+    } else if (
+      rawKey === 'minutes' ||
+      rawKey === 'workoutminutes' ||
+      rawKey === 'workout minutes' ||
+      rawKey === 'duration' ||
+      rawKey === 'min'
+    ) {
+      map.workoutMinutes = rawVal;
+      matchedAnyKey = true;
+    } else if (
+      rawKey === 'workout' ||
+      rawKey === 'workouttype' ||
+      rawKey === 'workout type'
+    ) {
+      map.workoutType = rawVal;
+      matchedAnyKey = true;
+    } else if (
+      rawKey === 'water' ||
+      rawKey === 'wateroz' ||
+      rawKey === 'water oz' ||
+      rawKey === 'dietary water'
+    ) {
+      map.water = rawVal;
+      matchedAnyKey = true;
+    } else if (
+      rawKey === 'sleep' ||
+      rawKey === 'sleephours' ||
+      rawKey === 'sleep hours'
+    ) {
+      map.sleepHours = rawVal;
+      matchedAnyKey = true;
+    } else if (
+      rawKey === 'weight' ||
+      rawKey === 'weightlbs' ||
+      rawKey === 'weight lbs' ||
+      rawKey === 'body mass'
+    ) {
+      map.weight = rawVal;
+      matchedAnyKey = true;
+    }
+  }
+
+  if (!matchedAnyKey) return null;
+  return normalizeDayObject(map);
+}
+
 export function parseAppleHealthPayload(raw: string): AppleHealthDayInput[] {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -267,31 +375,37 @@ export function parseAppleHealthPayload(raw: string): AppleHealthDayInput[] {
   }
 
   const candidates: string[] = [];
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    candidates.push(trimmed);
-  }
+  candidates.push(trimmed);
   try {
     const uriDecoded = decodeURIComponent(trimmed);
     if (uriDecoded !== trimmed) candidates.push(uriDecoded);
   } catch {
-    // ignore malformed URI escape sequence; try base64 next
+    // ignore malformed URI escape sequence; try base64/key-value next
   }
-  candidates.push(trimmed);
 
   let parsed: unknown = null;
   let didParse = false;
 
   for (const candidate of candidates) {
+    const sanitized = sanitizeShortcutsJson(candidate);
     try {
-      parsed = JSON.parse(candidate);
+      parsed = JSON.parse(sanitized);
       didParse = true;
       break;
     } catch {
-      // try base64 decode on this candidate
+      // try key: value lines next
+    }
+    const kvDay = parseKeyValueLines(candidate);
+    if (kvDay) {
+      return [kvDay];
     }
     try {
       const b64Text = decodeBase64Utf8(candidate);
-      parsed = JSON.parse(b64Text);
+      const b64Kv = parseKeyValueLines(b64Text);
+      if (b64Kv && !b64Text.trim().startsWith('{') && !b64Text.trim().startsWith('[')) {
+        return [b64Kv];
+      }
+      parsed = JSON.parse(sanitizeShortcutsJson(b64Text));
       didParse = true;
       break;
     } catch {
@@ -301,7 +415,7 @@ export function parseAppleHealthPayload(raw: string): AppleHealthDayInput[] {
 
   if (!didParse || parsed === null || typeof parsed !== 'object') {
     throw new Error(
-      'Could not decode Apple Health payload. Expected JSON or Base64-encoded JSON.',
+      'Could not read Apple Health data. Use simple lines like "steps: 7420" (or valid JSON).',
     );
   }
 
@@ -322,7 +436,7 @@ export function parseAppleHealthPayload(raw: string): AppleHealthDayInput[] {
 
   if (days.length === 0) {
     throw new Error(
-      'No valid Apple Health metrics found (expected "date" plus at least one positive value like steps, workoutCalories, waterOz, sleepHours, or weightLbs).',
+      'Found no positive numbers to import (need at least one of steps, calories, water, sleep, or weight).',
     );
   }
 

@@ -347,27 +347,37 @@ export function TodayTab({
         text = await navigator.clipboard.readText();
       } catch {
         setPasteModalError(
-          'Browser blocked automatic clipboard read. Tap inside the box below and paste your Shortcut JSON.',
+          'iPhone/browser blocked automatic clipboard read. Tap inside the box below and tap Paste.',
         );
         setPasteModalOpen(true);
         return;
       }
       if (!text.trim()) {
         setPasteModalError(
-          'Your clipboard is empty. Run your Apple Health Shortcut first (or paste JSON below).',
+          'Your clipboard is empty. Run your "Sync Health" Shortcut first, then tap Sync Now.',
         );
+        setPasteText('');
         setPasteModalOpen(true);
         return;
       }
-      const res = await importAppleHealthText(text, 'Clipboard');
-      onNotify(res.summaryText);
+      try {
+        const res = await importAppleHealthText(text, 'Clipboard');
+        onNotify(res.summaryText);
+      } catch (parseErr) {
+        setPasteModalError(
+          parseErr instanceof Error
+            ? parseErr.message
+            : 'Could not read your clipboard text. Edit or paste the right lines below.',
+        );
+        setPasteText(text);
+        setPasteModalOpen(true);
+      }
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Clipboard does not contain valid Apple Health JSON.';
+          : 'Could not read clipboard.';
       setPasteModalError(msg);
-      setPasteText('');
       setPasteModalOpen(true);
     } finally {
       setClipboardSyncing(false);
@@ -1592,10 +1602,10 @@ export function TodayTab({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Paste Apple Health JSON
+                  Paste Apple Health Text
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Paste the JSON output copied by your iPhone Shortcut.
+                  Paste what your Shortcut copied (simple lines or JSON).
                 </p>
               </div>
               <button
@@ -1615,7 +1625,7 @@ export function TodayTab({
               rows={5}
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
-              placeholder={`{\n  "date": "${selectedDateStr}",\n  "steps": 7420,\n  "workoutCalories": 380,\n  "waterOz": 64\n}`}
+              placeholder={`steps: 7420\ncalories: 380\nwater: 64\nweight: 145.5`}
               className="w-full p-2.5 rounded-xl border border-slate-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-teal-500"
             />
             <div className="flex gap-2">
@@ -1633,7 +1643,7 @@ export function TodayTab({
                 type="submit"
                 className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
               >
-                Import Pasted JSON
+                Import Health Data
               </button>
             </div>
           </form>

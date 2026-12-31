@@ -4,16 +4,15 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
-  ClipboardCheck,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FileJson,
   FileUp,
-  Globe,
   Loader2,
   Smartphone,
   Sparkles,
 } from 'lucide-react';
-import { getLocalDateStr } from '../utils/dateUtils';
 import {
   APPLE_HEALTH_SYNC_EVENT,
   formatDaySummary,
@@ -35,41 +34,28 @@ interface AppleHealthImportCardProps {
 
 type MethodTab = 'setup' | 'xml';
 
-function buildSampleJson(dateStr: string): string {
-  return JSON.stringify(
-    {
-      date: dateStr,
-      steps: 7420,
-      workoutType: 'HIIT',
-      workoutMinutes: 45,
-      workoutCalories: 380,
-      waterOz: 64,
-      sleepHours: 7.2,
-      weightLbs: 145.5,
-    },
-    null,
-    2,
-  );
-}
+const SIMPLE_TEMPLATE = `steps: 
+calories: 
+water: 
+weight: `;
 
-const SAMPLE_CHECKLIST = [
-  { label: 'Steps', key: 'steps', note: 'Daily count' },
-  { label: 'Active Energy', key: 'workoutCalories', note: 'kcal (workout)' },
-  { label: 'Water', key: 'waterOz', note: 'oz total' },
-  { label: 'Weight', key: 'weightLbs', note: 'lbs' },
-  { label: 'Sleep (Optional)', key: 'sleepHours', note: 'hours asleep' },
-  { label: 'Workout (Optional)', key: 'workoutMinutes / workoutType', note: 'min + name' },
-];
+const SIMPLE_TEST_PAYLOAD = `steps: 7,420
+workout: HIIT
+minutes: 45
+calories: 380 kcal
+water: 64 fl oz
+sleep: 7.2
+weight: 145.5 lb`;
 
 export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) {
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const xmlInputRef = useRef<HTMLInputElement>(null);
 
   const [tab, setTab] = useState<MethodTab>('setup');
-  const [syncMethod, setSyncMethod] = useState<'pwa' | 'safari'>('pwa');
   const [syncWater, setSyncWater] = useState<boolean>(() => getSyncAppleHealthWater());
+  const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const [copiedSample, setCopiedSample] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [lastLog, setLastLog] = useState<AppleHealthSyncLog | null>(() =>
@@ -93,8 +79,6 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
       ? `${window.location.origin}${window.location.pathname}#health-import=`
       : 'https://health.littlebithoney.com/#health-import=';
 
-  const sampleJsonText = buildSampleJson(getLocalDateStr());
-
   const handleToggleSyncWater = (next: boolean) => {
     setSyncWater(next);
     setSyncAppleHealthWater(next);
@@ -105,25 +89,25 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
     );
   };
 
+  const handleCopyTemplate = async () => {
+    try {
+      await navigator.clipboard.writeText(SIMPLE_TEMPLATE);
+      setCopiedTemplate(true);
+      onNotify('Copied simple template to clipboard');
+      window.setTimeout(() => setCopiedTemplate(false), 2000);
+    } catch {
+      onNotify('Could not copy automatically — select the template lines below.');
+    }
+  };
+
   const handleCopyBaseUrl = async () => {
     try {
       await navigator.clipboard.writeText(shortcutBaseUrl);
       setCopiedUrl(true);
-      onNotify('Copied Shortcut Base URL');
+      onNotify('Copied Safari URL');
       window.setTimeout(() => setCopiedUrl(false), 2000);
     } catch {
       onNotify('Could not copy URL — select and copy it manually.');
-    }
-  };
-
-  const handleCopySampleJson = async () => {
-    try {
-      await navigator.clipboard.writeText(sampleJsonText);
-      setCopiedSample(true);
-      onNotify('Copied Sample JSON to clipboard');
-      window.setTimeout(() => setCopiedSample(false), 2000);
-    } catch {
-      onNotify('Could not copy automatically — select the JSON below.');
     }
   };
 
@@ -131,7 +115,7 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await importAppleHealthText(sampleJsonText, 'Test Sync', {
+      const res = await importAppleHealthText(SIMPLE_TEST_PAYLOAD, 'Test Sync', {
         syncWater,
       });
       setLastLog(getLastAppleHealthSyncLog());
@@ -154,7 +138,7 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
       setLastLog(getLastAppleHealthSyncLog());
       onNotify(res.summaryText);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to parse JSON file.');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to parse file.');
       setLastLog(getLastAppleHealthSyncLog());
     } finally {
       setBusy(false);
@@ -251,7 +235,7 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
               Apple Health &amp; Watch Sync
             </h3>
             <p className="text-[11px] text-slate-500">
-              100% on-device — Steps, Workouts, Water, Sleep &amp; Weight
+              100% on-device — no coding or JSON required
             </p>
           </div>
         </div>
@@ -288,7 +272,7 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
           }`}
         >
           <Smartphone className="w-3.5 h-3.5" />
-          3-Step Setup
+          iPhone Shortcut
         </button>
         <button
           type="button"
@@ -309,150 +293,158 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
 
       {tab === 'setup' ? (
         <div className="space-y-3">
-          {/* STEP 1 */}
+          {/* STEP 1: Tap-by-Tap */}
           <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
             <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
               <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
                 1
               </span>
-              Choose Your Sync Method
+              Build the Shortcut on iPhone (2 Minutes)
             </p>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSyncMethod('pwa')}
-                className={`p-2 rounded-xl border text-left transition-colors ${
-                  syncMethod === 'pwa'
-                    ? 'bg-teal-50 border-teal-400 text-teal-950'
-                    : 'bg-white border-slate-200 text-slate-600'
-                }`}
-              >
-                <p className="text-[11px] font-bold flex items-center gap-1">
-                  <ClipboardCheck className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                  Home Screen App
-                </p>
-                <p className="text-[10px] text-teal-700 font-semibold">
-                  Recommended (iPhone)
-                </p>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSyncMethod('safari')}
-                className={`p-2 rounded-xl border text-left transition-colors ${
-                  syncMethod === 'safari'
-                    ? 'bg-teal-50 border-teal-400 text-teal-950'
-                    : 'bg-white border-slate-200 text-slate-600'
-                }`}
-              >
-                <p className="text-[11px] font-bold flex items-center gap-1">
-                  <Globe className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                  Safari Browser
-                </p>
-                <p className="text-[10px] text-slate-500">Direct URL hash</p>
-              </button>
-            </div>
-
-            {syncMethod === 'pwa' ? (
-              <p className="text-[11px] text-slate-600 leading-relaxed">
-                On iPhone, Shortcut <strong>&ldquo;Open URL&rdquo;</strong> opens Safari
-                instead of your installed Home Screen app. Instead, end your Shortcut
-                with <strong>Copy to Clipboard</strong>, open this app from your Home
-                Screen, and tap <strong>Sync Now</strong> on the Today tab.
-              </p>
-            ) : (
-              <div className="space-y-1.5">
-                <p className="text-[11px] text-slate-600 leading-relaxed">
-                  If you only use this tracker in Safari, append URL-encoded or Base64
-                  JSON after this base URL:
-                </p>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    readOnly
-                    value={shortcutBaseUrl}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[10px] font-mono text-slate-700"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyBaseUrl()}
-                    className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 shrink-0"
-                    aria-label="Copy Shortcut Base URL"
-                  >
-                    {copiedUrl ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    ) : (
-                      <Copy className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
+            <ol className="space-y-1.5 text-[11px] text-slate-700 list-decimal list-inside leading-relaxed">
+              <li>
+                Open Apple&apos;s <strong>Shortcuts</strong> app &rarr; tap{' '}
+                <strong>+</strong> &rarr; name it <strong>Sync Health</strong>.
+              </li>
+              <li>
+                Tap <strong>Add Action</strong> &rarr; search{' '}
+                <strong>Find Health Samples</strong> &rarr; set Type to{' '}
+                <strong>Steps</strong> &rarr; tap <strong>Add Filter</strong> &rarr;{' '}
+                <strong>Start Date</strong> <strong>is today</strong>.
+              </li>
+              <li>
+                Add action <strong>Calculate Statistics</strong> &rarr; set to{' '}
+                <strong>Sum</strong> of <strong>Health Samples</strong>.
+              </li>
+              <li>
+                <em>Optional:</em> Repeat steps 2&ndash;3 for{' '}
+                <strong>Active Energy</strong> (Sum), <strong>Water</strong> (Sum), or{' '}
+                <strong>Weight</strong> (Sort: Start Date, Latest First, Limit 1).
+              </li>
+              <li>
+                Add action <strong>Text</strong> &rarr; paste the 4-line template from
+                Step 2 below, then tap right after each colon (<code>:</code>) and pick
+                its matching result variable.
+              </li>
+              <li>
+                Add action <strong>Copy to Clipboard</strong> (set to copy{' '}
+                <strong>Text</strong>).
+              </li>
+            </ol>
+            <p className="text-[10px] text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-2 leading-snug">
+              <strong>No stress on formatting:</strong> Today&apos;s date is added
+              automatically, blank lines are ignored, and units like{' '}
+              <code>kcal</code>, <code>mL</code>, <code>fl oz</code>, or{' '}
+              <code>kg</code> convert automatically.
+            </p>
           </div>
 
-          {/* STEP 2 */}
+          {/* STEP 2: Simple 4-Line Template */}
           <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                 <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
                   2
                 </span>
-                Copy Exact Shortcut Settings
+                Copy the Simple Template
               </p>
               <button
                 type="button"
-                onClick={() => void handleCopySampleJson()}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+                onClick={() => void handleCopyTemplate()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[10px] font-bold"
               >
-                {copiedSample ? (
+                {copiedTemplate ? (
                   <>
-                    <Check className="w-3 h-3 text-emerald-600" />
+                    <Check className="w-3 h-3" />
                     Copied!
                   </>
                 ) : (
                   <>
                     <Copy className="w-3 h-3" />
-                    Copy Sample JSON
+                    Copy Simple Template
                   </>
                 )}
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-1">
-              {SAMPLE_CHECKLIST.map((item) => (
-                <div
-                  key={item.key}
-                  className="flex items-center justify-between px-2 py-1 rounded-lg bg-white border border-slate-100 text-[11px]"
-                >
-                  <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    {item.label}
-                  </span>
-                  <code className="font-mono text-[10px] text-teal-800 bg-teal-50 px-1.5 py-0.5 rounded">
-                    {item.key}
-                  </code>
-                </div>
-              ))}
-            </div>
-
-            <pre className="p-2 rounded-lg bg-slate-900 text-slate-100 overflow-x-auto text-[10px] leading-relaxed">
-              {sampleJsonText}
+            <pre className="p-2.5 rounded-lg bg-slate-900 text-emerald-200 overflow-x-auto text-xs leading-relaxed font-mono">
+{`steps: 
+calories: 
+water: 
+weight: `}
             </pre>
+            <p className="text-[10px] text-slate-500">
+              You can also add optional lines like <code>sleep: 7.2</code>,{' '}
+              <code>workout: CrossFit</code>, or <code>minutes: 45</code>.
+            </p>
+
+            {/* Advanced collapsible */}
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 pt-0.5"
+            >
+              {showAdvanced ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+              Advanced: Safari #health-import= URL &amp; JSON keys
+            </button>
+            {showAdvanced && (
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2 text-[10px] text-slate-600">
+                <p>
+                  Only needed if you use Safari instead of the Home Screen app.
+                  Append URL-encoded JSON or Base64 after this URL:
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    readOnly
+                    value={shortcutBaseUrl}
+                    className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-mono text-[10px] text-slate-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyBaseUrl()}
+                    className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 shrink-0"
+                    aria-label="Copy Safari URL"
+                  >
+                    {copiedUrl ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+                <p>
+                  JSON keys:{' '}
+                  <code>
+                    date, steps, workoutCalories, workoutMinutes, workoutType, waterOz,
+                    sleepHours, weightLbs
+                  </code>
+                </p>
+              </div>
+            )}
           </div>
 
-          {/* STEP 3 */}
+          {/* STEP 3: Test & Daily Routine */}
           <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
             <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
               <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
                 3
               </span>
-              Verify Sync (Built-In Diagnostics)
+              Test &amp; Sync Daily
+            </p>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              Every day: run <strong>Sync Health</strong> on iPhone &rarr; open this app
+              &rarr; tap <strong>Sync Now</strong> at the top of <strong>Today</strong>.
             </p>
 
             <input
               ref={jsonInputRef}
               type="file"
-              accept="application/json,.json"
+              accept="application/json,.json,.txt"
               className="hidden"
               onChange={(e) => {
                 void handleJsonFile(e.target.files?.[0]);
@@ -481,7 +473,7 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
                 className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold disabled:opacity-50"
               >
                 <FileJson className="w-3.5 h-3.5" />
-                Import JSON File
+                Import File
               </button>
             </div>
 
