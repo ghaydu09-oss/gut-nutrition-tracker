@@ -288,6 +288,9 @@ export function DesktopView({
 
   const activeDailyMeds = meds.filter((m) => m.active && m.scheduleType === 'daily');
   const activePrnMeds = meds.filter((m) => m.active && m.scheduleType === 'as_needed');
+  const remainingDailyMeds = activeDailyMeds.filter(
+    (m) => m.id && !dayMedLogs.some((l) => l.medId === m.id),
+  );
 
   const makeTs = () => {
     const now = new Date();
@@ -328,6 +331,25 @@ export function DesktopView({
       });
       onNotify(`Logged ${med.name}`);
     }
+  };
+
+  const takeAllDailyMeds = async () => {
+    if (remainingDailyMeds.length === 0) return;
+    const ts = makeTs();
+    await db.medLogs.bulkAdd(
+      remainingDailyMeds
+        .filter((m): m is Medication & { id: number } => typeof m.id === 'number')
+        .map((m) => ({
+          medId: m.id,
+          medName: m.name,
+          dosage: m.dosage,
+          timestamp: ts,
+          dateStr: selectedDateStr,
+        })),
+    );
+    onNotify(
+      `Logged ${remainingDailyMeds.length} daily medication${remainingDailyMeds.length === 1 ? '' : 's'}`,
+    );
   };
 
   const logPrnMed = async (med: Medication) => {
@@ -1033,18 +1055,36 @@ export function DesktopView({
 
                 {/* Daily Meds */}
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                       <Pill className="w-4 h-4 text-teal-700" />
                       Daily Meds
                     </h3>
-                    <button
-                      type="button"
-                      onClick={() => setSection('meds')}
-                      className="text-xs font-semibold text-teal-700 hover:underline"
-                    >
-                      Manage
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {activeDailyMeds.length > 0 && remainingDailyMeds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void takeAllDailyMeds()}
+                          className="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold flex items-center gap-1"
+                        >
+                          <Check className="w-3 h-3" />
+                          Take All ({remainingDailyMeds.length})
+                        </button>
+                      )}
+                      {activeDailyMeds.length > 0 && remainingDailyMeds.length === 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold flex items-center gap-0.5">
+                          <Check className="w-3 h-3" />
+                          All Taken
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSection('meds')}
+                        className="text-xs font-semibold text-teal-700 hover:underline"
+                      >
+                        Manage
+                      </button>
+                    </div>
                   </div>
                   {activeDailyMeds.length === 0 ? (
                     <p className="text-xs text-slate-500">No active daily meds yet.</p>

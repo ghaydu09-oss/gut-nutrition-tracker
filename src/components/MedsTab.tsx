@@ -38,6 +38,11 @@ export function MedsTab({ selectedDateStr, onNotify }: MedsTabProps) {
   const [showInactive, setShowInactive] = useState(false);
 
   const meds = useLiveQuery(() => db.medications.toArray(), []) ?? [];
+  const dayLogs =
+    useLiveQuery(
+      () => db.medLogs.where('dateStr').equals(selectedDateStr).toArray(),
+      [selectedDateStr],
+    ) ?? [];
   const logs =
     useLiveQuery(
       () => db.medLogs.orderBy('timestamp').reverse().limit(50).toArray(),
@@ -47,6 +52,10 @@ export function MedsTab({ selectedDateStr, onNotify }: MedsTabProps) {
   const activeDaily = meds.filter((m) => m.active && m.scheduleType === 'daily');
   const activePrn = meds.filter((m) => m.active && m.scheduleType === 'as_needed');
   const inactive = meds.filter((m) => !m.active);
+  const remainingDaily = activeDaily.filter(
+    (m) => m.id && !dayLogs.some((l) => l.medId === m.id),
+  );
+  const takenDailyCount = activeDaily.length - remainingDaily.length;
 
   const last7Dates = getDateRangeStrings(7, getLocalDateStr());
   const last7Set = new Set(last7Dates);
@@ -108,6 +117,52 @@ export function MedsTab({ selectedDateStr, onNotify }: MedsTabProps) {
       dateStr: selectedDateStr,
     });
     onNotify(`Logged ${med.name}`);
+  };
+
+  const toggleDailyMed = async (med: Medication) => {
+    if (!med.id) return;
+    const existing = dayLogs.filter((l) => l.medId === med.id);
+    if (existing.length > 0) {
+      await Promise.all(
+        existing.map((l) => (l.id ? db.medLogs.delete(l.id) : Promise.resolve())),
+      );
+      onNotify(`Unchecked ${med.name}`);
+    } else {
+      await logDose(med);
+    }
+  };
+
+  const takeAllDaily = async () => {
+    if (remainingDaily.length === 0) return;
+    const now = new Date();
+    const ts =
+      selectedDateStr === getLocalDateStr()
+        ? Date.now()
+        : timestampForDateStr(selectedDateStr, now.getHours(), now.getMinutes());
+    await db.medLogs.bulkAdd(
+      remainingDaily
+        .filter((m): m is Medication & { id: number } => typeof m.id === 'number')
+        .map((m) => ({
+          medId: m.id,
+          medName: m.name,
+          dosage: m.dosage,
+          timestamp: ts,
+          dateStr: selectedDateStr,
+        })),
+    );
+    onNotify(
+      `Logged ${remainingDaily.length} daily medication${remainingDaily.length === 1 ? '' : 's'}`,
+    );
+  };
+
+  const undoAllDaily = async () => {
+    const dailyIds = new Set(activeDaily.map((m) => m.id));
+    const toDelete = dayLogs
+      .filter((l) => dailyIds.has(l.medId) && typeof l.id === 'number')
+      .map((l) => l.id as number);
+    if (toDelete.length === 0) return;
+    await db.medLogs.bulkDelete(toDelete);
+    onNotify('Cleared daily meds for selected day');
   };
 
   const toggleActive = async (med: Medication) => {
@@ -264,11 +319,49 @@ export function MedsTab({ selectedDateStr, onNotify }: MedsTabProps) {
 
       {/* Active Daily */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900">
-            Daily ({activeDaily.length})
-          </h3>
-          <span className="text-[11px] text-slate-500">7-day adherence</span>
+        <div className="px-4 py-3 border-b border-slate-100 space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Daily ({activeDaily.length})
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                {takenDailyCount > 0
+                  ? 'Tap Taken to uncheck any pill you skipped'
+                  : '7-day adherence shown below each pill'}
+              </p>
+            </div>
+            {activeDaily.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                {remainingDaily.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => void takeAllDaily()}
+                    className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center gap-1 shadow-sm"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {takenDailyCount === 0
+                      ? `Take All Daily (${remainingDaily.length})`
+                      : `Take Remaining (${remainingDaily.length})`}
+                  </button>
+                ) : (
+                  <>
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5" />
+                      All Taken
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void undoAllDaily()}
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold"
+                    >
+                      Undo All
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
         {activeDaily.length === 0 ? (
           <p className="p-4 text-xs text-slate-500">No daily items configured.</p>
@@ -277,6 +370,7 @@ export function MedsTab({ selectedDateStr, onNotify }: MedsTabProps) {
             {activeDaily.map((med) => {
               const days7 = adherenceDays(med.id);
               const pct = Math.round((days7 / 7) * 100);
+              const isTakenToday = dayLogs.some((l) => l.medId === med.id);
               return (
                 <li key={med.id} className="p-3.5 space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -296,11 +390,15 @@ export function MedsTab({ selectedDateStr, onNotify }: MedsTabProps) {
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => void logDose(med)}
-                        className="px-2.5 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-semibold flex items-center gap-1"
+                        onClick={() => void toggleDailyMed(med)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 border transition-colors ${
+                          isTakenToday
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                            : 'bg-teal-700 border-teal-700 text-white hover:bg-teal-800'
+                        }`}
                       >
                         <Check className="w-3.5 h-3.5" />
-                        Log
+                        {isTakenToday ? 'Taken' : 'Take'}
                       </button>
                       <button
                         type="button"
