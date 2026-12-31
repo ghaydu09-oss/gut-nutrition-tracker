@@ -73,6 +73,7 @@ import {
   sumMedLogNutrition,
 } from '../utils/supplementNutrition';
 import { exportCsvReport, exportDoctorPdf } from '../services/reportExport';
+import type { SyncStatus } from '../hooks/useAccountAutoSync';
 import { BristolSvg, getBristolInfo } from './BristolIcons';
 import { FoodReviewCard } from './FoodReviewCard';
 import { LogFoodTab } from './LogFoodTab';
@@ -93,6 +94,7 @@ interface DesktopViewProps {
   isOnline: boolean;
   syncEnabled: boolean;
   syncing: boolean;
+  syncStatus: SyncStatus;
   onSyncNow: () => void;
   lastSyncedAt: string | null;
   accountEmail?: string | null;
@@ -126,6 +128,7 @@ export function DesktopView({
   isOnline,
   syncEnabled,
   syncing,
+  syncStatus,
   onSyncNow,
   lastSyncedAt,
   accountEmail,
@@ -498,7 +501,7 @@ export function DesktopView({
           </nav>
 
           <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
-            {!isOnline && (
+            {!isOnline && !syncEnabled && (
               <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold whitespace-nowrap">
                 <WifiOff className="w-3.5 h-3.5" />
                 <span className="hidden lg:inline">Offline</span>
@@ -507,19 +510,41 @@ export function DesktopView({
             {syncEnabled ? (
               <button
                 type="button"
-                disabled={syncing || !isOnline}
+                disabled={syncing || syncStatus === 'syncing' || !isOnline}
                 onClick={onSyncNow}
-                className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                className={`inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-70 ${
+                  syncStatus === 'syncing'
+                    ? 'bg-teal-50 border-teal-200 text-teal-800'
+                    : syncStatus === 'synced'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                }`}
                 title={
                   lastSyncedAt
-                    ? `Last synced: ${new Date(lastSyncedAt).toLocaleString()}`
-                    : 'Sync encrypted data'
+                    ? `Auto-syncs every minute. Click to sync now.\nLast synced: ${new Date(lastSyncedAt).toLocaleString()}`
+                    : 'Auto-syncs every minute. Click to sync now.'
                 }
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                <span className="hidden lg:inline">
-                  {syncing ? 'Syncing...' : 'Sync Now'}
-                </span>
+                {syncStatus === 'syncing' ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    Syncing...
+                  </>
+                ) : syncStatus === 'synced' ? (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    Synced
+                  </>
+                ) : (
+                  <>
+                    {isOnline ? (
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    Not synced
+                  </>
+                )}
               </button>
             ) : (
               <button

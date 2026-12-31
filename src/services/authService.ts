@@ -73,6 +73,10 @@ export function setGuestMode(enabled: boolean): void {
   }
 }
 
+function dataFingerprint(payload: BackupPayload): string {
+  return JSON.stringify(payload.data);
+}
+
 function hasAnyLocalRecords(payload: BackupPayload): boolean {
   const d = payload.data;
   return (
@@ -220,9 +224,12 @@ export async function pushAccountData(): Promise<string | null> {
   return syncedAt;
 }
 
-export async function syncAccountNow(): Promise<{
+export async function syncAccountNow(options?: {
+  forcePush?: boolean;
+}): Promise<{
   syncedAt: string;
   mergedRemote: boolean;
+  pushed: boolean;
 }> {
   const session = getAuthSession();
   if (!session) {
@@ -233,8 +240,10 @@ export async function syncAccountNow(): Promise<{
   }
 
   const localPayload = await exportBackupJson();
+  const localFp = dataFingerprint(localPayload);
   let finalPayload = localPayload;
   let mergedRemote = false;
+  let needsPush = true;
 
   const getRes = await fetch('/api/me/data', {
     method: 'GET',
@@ -254,22 +263,34 @@ export async function syncAccountNow(): Promise<{
       throw new Error('Account sync API not reachable at this host.');
     }
     const remotePayload = (await getRes.json()) as BackupPayload;
+    const remoteFp = dataFingerprint(remotePayload);
     finalPayload = hasAnyLocalRecords(localPayload)
       ? mergeBackupPayloads(localPayload, remotePayload)
       : remotePayload;
+    const finalFp = dataFingerprint(finalPayload);
 
-    remoteImportInProgress = true;
-    try {
-      await importBackupJson(finalPayload);
-    } finally {
-      // Allow microtasks from Dexie hooks to settle before re-enabling push
-      setTimeout(() => {
-        remoteImportInProgress = false;
-      }, 250);
+    if (finalFp !== localFp) {
+      remoteImportInProgress = true;
+      try {
+        await importBackupJson(finalPayload);
+      } finally {
+        // Allow microtasks from Dexie hooks to settle before re-enabling push
+        setTimeout(() => {
+          remoteImportInProgress = false;
+        }, 250);
+      }
+      mergedRemote = true;
     }
-    mergedRemote = true;
+
+    needsPush = Boolean(options?.forcePush) || finalFp !== remoteFp;
   } else if (getRes.status !== 404) {
     throw new Error(await parseApiError(getRes));
+  }
+
+  if (!needsPush) {
+    const syncedAt = new Date().toISOString();
+    saveAuthSession({ ...session, lastSyncedAt: syncedAt });
+    return { syncedAt, mergedRemote, pushed: false };
   }
 
   const putRes = await fetch('/api/me/data', {
@@ -288,7 +309,7 @@ export async function syncAccountNow(): Promise<{
   const json = (await putRes.json()) as { updatedAt?: string };
   const syncedAt = json.updatedAt || new Date().toISOString();
   saveAuthSession({ ...session, lastSyncedAt: syncedAt });
-  return { syncedAt, mergedRemote };
+  return { syncedAt, mergedRemote, pushed: true };
 }
 
 export async function logoutAccount(clearLocal: boolean): Promise<void> {

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   BarChart3,
   CalendarDays,
+  CheckCircle2,
   HeartPulse,
   LogIn,
   Monitor,
@@ -14,7 +15,10 @@ import {
 import { ensureDefaultGoals } from './db/helpers';
 import { getLocalDateStr } from './utils/dateUtils';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import { useAccountAutoSync } from './hooks/useAccountAutoSync';
+import {
+  useAccountAutoSync,
+  type SyncStatus,
+} from './hooks/useAccountAutoSync';
 import {
   getAuthSession,
   isGuestMode,
@@ -73,13 +77,28 @@ export default function App() {
   const syncEnabled = accountSyncActive || syncConfigState.enabled;
   const lastSyncedAt = authSession?.lastSyncedAt ?? syncConfigState.lastSyncedAt;
 
-  useAccountAutoSync({
+  const {
+    syncStatus: accountSyncStatus,
+    markSynced,
+    markUnsynced,
+  } = useAccountAutoSync({
     enabled: accountSyncActive,
     isOnline,
+    initialLastSyncedAt: authSession?.lastSyncedAt ?? null,
     onSynced: (ts) => {
       setAuthSession((prev) => (prev ? { ...prev, lastSyncedAt: ts } : prev));
     },
   });
+
+  const effectiveSyncStatus: SyncStatus =
+    syncing || accountSyncStatus === 'syncing'
+      ? 'syncing'
+      : !isOnline ||
+          (accountSyncActive
+            ? accountSyncStatus === 'unsynced'
+            : !lastSyncedAt)
+        ? 'unsynced'
+        : 'synced';
 
   useEffect(() => {
     const onRouteChange = () => setIsDesktopRoute(checkIsDesktopRoute());
@@ -132,15 +151,18 @@ export default function App() {
     setSyncing(true);
     try {
       if (accountSyncActive) {
-        const res = await syncAccountNow();
+        const res = await syncAccountNow({ forcePush: true });
         setAuthSession(getAuthSession());
+        markSynced();
         setToast(res.mergedRemote ? 'Account synced across devices' : 'Account backup updated');
       } else {
         const res = await syncNow();
         setSyncConfigState(getSyncConfig());
+        markSynced();
         setToast(res.mergedRemote ? 'Synced with cloud vault' : 'Cloud backup updated');
       }
     } catch (err) {
+      markUnsynced();
       setToast(err instanceof Error ? err.message : 'Sync failed');
     } finally {
       setSyncing(false);
@@ -216,7 +238,8 @@ export default function App() {
           onNotify={notify}
           isOnline={isOnline}
           syncEnabled={syncEnabled}
-          syncing={syncing}
+          syncing={effectiveSyncStatus === 'syncing'}
+          syncStatus={effectiveSyncStatus}
           onSyncNow={() => void handleHeaderSync()}
           lastSyncedAt={lastSyncedAt}
           accountEmail={authSession?.user.email ?? null}
@@ -265,8 +288,8 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {!isOnline && (
+          <div className="flex items-center gap-1 shrink-0">
+            {!isOnline && !syncEnabled && (
               <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
                 <WifiOff className="w-3 h-3" />
                 Offline
@@ -275,17 +298,48 @@ export default function App() {
             {syncEnabled ? (
               <button
                 type="button"
-                disabled={syncing || !isOnline}
+                disabled={effectiveSyncStatus === 'syncing' || !isOnline}
                 onClick={() => void handleHeaderSync()}
-                className="p-2 rounded-xl text-teal-700 hover:bg-teal-50 active:bg-teal-100 disabled:opacity-40 transition-colors"
-                aria-label="Sync now"
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-[11px] font-semibold whitespace-nowrap transition-colors disabled:opacity-70 ${
+                  effectiveSyncStatus === 'syncing'
+                    ? 'bg-teal-50 border-teal-200 text-teal-800'
+                    : effectiveSyncStatus === 'synced'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                }`}
+                aria-label={
+                  effectiveSyncStatus === 'syncing'
+                    ? 'Syncing...'
+                    : effectiveSyncStatus === 'synced'
+                      ? 'Synced — tap to sync now'
+                      : 'Not synced — tap to sync now'
+                }
                 title={
                   lastSyncedAt
-                    ? `Last synced: ${new Date(lastSyncedAt).toLocaleString()}`
-                    : 'Sync account data'
+                    ? `Auto-syncs every minute. Tap to sync now.\nLast synced: ${new Date(lastSyncedAt).toLocaleString()}`
+                    : 'Auto-syncs every minute. Tap to sync now.'
                 }
               >
-                <RefreshCw className={`w-5 h-5 ${syncing ? 'animate-spin' : ''}`} />
+                {effectiveSyncStatus === 'syncing' ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    Syncing...
+                  </>
+                ) : effectiveSyncStatus === 'synced' ? (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    Synced
+                  </>
+                ) : (
+                  <>
+                    {isOnline ? (
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    Not synced
+                  </>
+                )}
               </button>
             ) : (
               <button
@@ -300,7 +354,7 @@ export default function App() {
             <button
               type="button"
               onClick={switchToDesktop}
-              className="p-2 rounded-xl text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors"
+              className="p-1.5 rounded-xl text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors"
               aria-label="Open Desktop View"
               title="Open Desktop View"
             >
@@ -309,7 +363,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="p-2 rounded-xl text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors"
+              className="p-1.5 rounded-xl text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors"
               aria-label="Open Settings"
             >
               <Settings className="w-5 h-5" />
