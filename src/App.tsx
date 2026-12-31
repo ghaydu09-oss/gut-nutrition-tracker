@@ -3,6 +3,7 @@ import {
   BarChart3,
   CalendarDays,
   CheckCircle2,
+  Dumbbell,
   HeartPulse,
   LogIn,
   Monitor,
@@ -35,18 +36,20 @@ import { importAppleHealthText } from './services/appleHealth';
 import { TodayTab } from './components/TodayTab';
 import { LogFoodTab } from './components/LogFoodTab';
 import { GutLogTab } from './components/GutLogTab';
+import { WorkoutsTab } from './components/WorkoutsTab';
 import { MedsTab } from './components/MedsTab';
 import { TrendsTab } from './components/TrendsTab';
 import { DesktopView } from './components/DesktopView';
 import { SettingsModal } from './components/SettingsModal';
 import { AuthScreen } from './components/AuthScreen';
 
-type TabId = 'today' | 'food' | 'gut' | 'meds' | 'trends';
+type TabId = 'today' | 'food' | 'gut' | 'workouts' | 'meds' | 'trends';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof CalendarDays }> = [
   { id: 'today', label: 'Today', icon: CalendarDays },
   { id: 'food', label: 'Food', icon: UtensilsCrossed },
   { id: 'gut', label: 'Gut', icon: HeartPulse },
+  { id: 'workouts', label: 'Workouts', icon: Dumbbell },
   { id: 'meds', label: 'Pills', icon: Pill },
   { id: 'trends', label: 'Trends', icon: BarChart3 },
 ];
@@ -424,6 +427,7 @@ export default function App() {
             onNotify={notify}
             onGoToLogFood={() => setActiveTab('food')}
             onGoToGutLog={() => setActiveTab('gut')}
+            onGoToWorkouts={() => setActiveTab('workouts')}
             onOpenAppleHealthSetup={() => {
               setSettingsFocusSection('apple_health');
               setSettingsOpen(true);
@@ -439,6 +443,17 @@ export default function App() {
         )}
         {activeTab === 'gut' && (
           <GutLogTab selectedDateStr={selectedDateStr} onNotify={notify} />
+        )}
+        {activeTab === 'workouts' && (
+          <WorkoutsTab
+            selectedDateStr={selectedDateStr}
+            onDateChange={setSelectedDateStr}
+            onNotify={notify}
+            onOpenAppleHealthSetup={() => {
+              setSettingsFocusSection('apple_health');
+              setSettingsOpen(true);
+            }}
+          />
         )}
         {activeTab === 'meds' && (
           <MedsTab
@@ -462,7 +477,7 @@ export default function App() {
         aria-label="Primary"
         className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 safe-pb"
       >
-        <div className="max-w-lg mx-auto grid grid-cols-5 h-16">
+        <div className="max-w-lg mx-auto grid grid-cols-6 h-16">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
             return (
@@ -470,18 +485,18 @@ export default function App() {
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
                   active ? 'text-teal-700' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <span
-                  className={`px-3 py-1 rounded-full transition-colors ${
+                  className={`px-2 py-1 rounded-full transition-colors ${
                     active ? 'bg-teal-50' : ''
                   }`}
                 >
                   <Icon className="w-5 h-5" />
                 </span>
-                <span>{label}</span>
+                <span className="truncate max-w-full px-0.5">{label}</span>
               </button>
             );
           })}

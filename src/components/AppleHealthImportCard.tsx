@@ -58,13 +58,14 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showManualSteps, setShowManualSteps] = useState(false);
+  const [showAutomateTip, setShowAutomateTip] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [lastLog, setLastLog] = useState<AppleHealthSyncLog | null>(() =>
     getLastAppleHealthSyncLog(),
   );
 
-  const [rangeDays, setRangeDays] = useState<30 | 60 | 90>(30);
+  const [rangeDays, setRangeDays] = useState<30 | 60 | 90 | 180 | 365>(30);
   const [xmlProgress, setXmlProgress] = useState<XmlParseProgress | null>(null);
   const [xmlResult, setXmlResult] = useState<XmlParseResult | null>(null);
   const [xmlSavedMsg, setXmlSavedMsg] = useState<string | null>(null);
@@ -334,6 +335,43 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
             </ol>
           </div>
 
+          {/* Collapsible Automate Daily Tip */}
+          <button
+            type="button"
+            onClick={() => setShowAutomateTip((v) => !v)}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] font-semibold text-amber-950 hover:bg-amber-100/70"
+          >
+            <span>How to automate Sync-Health daily (30 sec)</span>
+            {showAutomateTip ? (
+              <ChevronUp className="w-4 h-4 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0" />
+            )}
+          </button>
+          {showAutomateTip && (
+            <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/40 text-[11px] text-slate-700 space-y-1.5 leading-relaxed">
+              <ol className="list-decimal list-inside space-y-1">
+                <li>
+                  Open <strong>Shortcuts</strong> &rarr; tap the{' '}
+                  <strong>Automation</strong> tab &rarr; tap <strong>+</strong>.
+                </li>
+                <li>
+                  Pick <strong>Time of Day</strong> (e.g., 8:30 PM) or{' '}
+                  <strong>Apple Watch Workout Ends</strong>.
+                </li>
+                <li>
+                  Choose <strong>Run Immediately</strong> &rarr; add action{' '}
+                  <strong>Run Shortcut</strong> &rarr; pick <strong>Sync-Health</strong>.
+                </li>
+              </ol>
+              <p className="text-[10px] text-amber-900 pt-0.5">
+                <strong>Note:</strong> <code>Sync-Health</code> pulls{' '}
+                <strong>today&apos;s</strong> totals. To backfill any missed days or past
+                months (up to 1 year), use the <strong>export.xml Upload</strong> tab.
+              </p>
+            </div>
+          )}
+
           {/* Collapsible manual fallback */}
           <button
             type="button"
@@ -585,12 +623,12 @@ weight: `}
             slices to import Steps, Workouts, Water, Sleep &amp; Weight safely.
           </p>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-semibold text-slate-600">
               History Window
             </span>
             <div className="flex bg-slate-100 rounded-lg p-0.5">
-              {([30, 60, 90] as const).map((d) => (
+              {([30, 60, 90, 180, 365] as const).map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -601,13 +639,13 @@ weight: `}
                     setXmlProgress(null);
                     setXmlSavedMsg(null);
                   }}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                  className={`px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
                     rangeDays === d
                       ? 'bg-white text-teal-800 shadow-sm'
                       : 'text-slate-600'
                   }`}
                 >
-                  {d}d
+                  {d === 365 ? '1y' : `${d}d`}
                 </button>
               ))}
             </div>
@@ -635,7 +673,7 @@ weight: `}
             ) : (
               <FileUp className="w-4 h-4" />
             )}
-            Choose export.xml (Last {rangeDays} Days)
+            Choose export.xml ({rangeDays === 365 ? 'Last 1 Year' : `Last ${rangeDays} Days`})
           </button>
 
           {xmlProgress && (

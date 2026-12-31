@@ -25,10 +25,12 @@ import {
   Dumbbell,
   FileSpreadsheet,
   FileText,
+  Footprints,
   HeartPulse,
   Info,
   LayoutDashboard,
   Loader2,
+  Moon,
   Pencil,
   Pill,
   Plus,
@@ -82,12 +84,13 @@ import { BristolSvg, getBristolInfo } from './BristolIcons';
 import { FoodReviewCard } from './FoodReviewCard';
 import { LogFoodTab } from './LogFoodTab';
 import { GutLogTab } from './GutLogTab';
+import { WorkoutsTab } from './WorkoutsTab';
 import { SymptomChecker } from './SymptomChecker';
 import { MedsTab } from './MedsTab';
 import { TrendsTab } from './TrendsTab';
 import { WeightImportModal } from './WeightImportModal';
 
-type DesktopSection = 'overview' | 'food' | 'gut' | 'meds' | 'trends';
+type DesktopSection = 'overview' | 'food' | 'gut' | 'workouts' | 'meds' | 'trends';
 
 interface DesktopViewProps {
   selectedDateStr: string;
@@ -119,6 +122,7 @@ const NAV_TABS: Array<{
   { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: LayoutDashboard },
   { id: 'food', label: 'Log Food', shortLabel: 'Food', icon: UtensilsCrossed },
   { id: 'gut', label: 'Gut & Symptoms', shortLabel: 'Gut', icon: HeartPulse },
+  { id: 'workouts', label: 'Workouts & Activity', shortLabel: 'Workouts', icon: Dumbbell },
   { id: 'meds', label: 'Pills', shortLabel: 'Pills', icon: Pill },
   { id: 'trends', label: 'Trends & Export', shortLabel: 'Trends', icon: BarChart3 },
 ];
@@ -206,6 +210,11 @@ export function DesktopView({
   const rangeWeights =
     useLiveQuery(
       () => db.weightLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
+      [startDateStr, endDateStr],
+    ) ?? [];
+  const rangeHealth =
+    useLiveQuery(
+      () => db.healthMetrics.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
       [startDateStr, endDateStr],
     ) ?? [];
 
@@ -663,6 +672,17 @@ export function DesktopView({
           </div>
         )}
 
+        {section === 'workouts' && (
+          <div className="max-w-4xl mx-auto">
+            <WorkoutsTab
+              selectedDateStr={selectedDateStr}
+              onDateChange={onDateChange}
+              onNotify={onNotify}
+              onOpenAppleHealthSetup={onOpenSettings}
+            />
+          </div>
+        )}
+
         {section === 'meds' && (
           <div className="max-w-4xl mx-auto">
             <MedsTab
@@ -784,12 +804,26 @@ export function DesktopView({
                 </button>
               </div>
             ) : (
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-2.5 text-xs shadow-sm">
+              <div
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs shadow-sm border ${
+                  selectedDateStr === today
+                    ? 'bg-amber-50/90 border-amber-200'
+                    : 'bg-white border-slate-200'
+                }`}
+              >
                 <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-slate-300 shrink-0" />
-                  <span className="font-medium text-slate-600">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      selectedDateStr === today ? 'bg-amber-500' : 'bg-slate-300'
+                    }`}
+                  />
+                  <span
+                    className={`font-medium ${
+                      selectedDateStr === today ? 'text-amber-950 font-semibold' : 'text-slate-600'
+                    }`}
+                  >
                     {selectedDateStr === today
-                      ? 'Apple Health not synced today'
+                      ? "Reminder: Apple Health hasn't synced today"
                       : `Apple Health not synced (${formatShortDate(selectedDateStr)})`}
                   </span>
                 </div>
@@ -1110,6 +1144,107 @@ export function DesktopView({
                 );
               })}
             </div>
+
+            {/* Row 1c: Activity, Steps & Workouts Overview */}
+            {(() => {
+              const todaySteps = dayHealthMetric?.steps ?? 0;
+              const stepPct = Math.min(100, Math.round((todaySteps / 8000) * 100));
+              const woRows = rangeHealth.filter(
+                (m) => (m.workoutMinutes ?? 0) > 0 || (m.workoutCalories ?? 0) > 0,
+              );
+              const totalWoMin = woRows.reduce((s, m) => s + (m.workoutMinutes ?? 0), 0);
+              const stepRows = rangeHealth.filter((m) => (m.steps ?? 0) > 0);
+              const avgSteps = stepRows.length
+                ? Math.round(stepRows.reduce((s, m) => s + (m.steps ?? 0), 0) / stepRows.length)
+                : 0;
+
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
+                    <p className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+                      <Footprints className="w-4 h-4 text-rose-600" />
+                      Today&apos;s Steps
+                    </p>
+                    <p className="text-xl font-extrabold text-slate-900">
+                      {todaySteps.toLocaleString()}
+                      <span className="text-xs font-semibold text-slate-400 ml-1">
+                        / 8,000
+                      </span>
+                    </p>
+                    <div className="h-2 rounded-full bg-rose-100 overflow-hidden">
+                      <div
+                        className="h-full bg-rose-500 rounded-full transition-all"
+                        style={{ width: `${stepPct}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-500">{stepPct}% of daily step goal</p>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+                        <Dumbbell className="w-4 h-4 text-emerald-600" />
+                        Today&apos;s Workout
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSection('workouts')}
+                        className="text-[11px] font-bold text-teal-700 hover:underline whitespace-nowrap"
+                      >
+                        Open Tab &rarr;
+                      </button>
+                    </div>
+                    {fuelTargets.workoutMinutes > 0 || fuelTargets.workoutCalories > 0 ? (
+                      <>
+                        <p className="text-base font-extrabold text-slate-900 truncate">
+                          {fuelTargets.workoutType || 'Workout'}
+                        </p>
+                        <p className="text-xs font-bold text-emerald-700">
+                          {fuelTargets.workoutMinutes} min · {fuelTargets.workoutCalories} kcal
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-lg font-extrabold text-slate-400">Rest Day</p>
+                        <p className="text-[11px] text-slate-500">No workout logged today</p>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
+                    <p className="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+                      <Moon className="w-4 h-4 text-indigo-600" />
+                      Sleep
+                    </p>
+                    <p className="text-xl font-extrabold text-slate-900">
+                      {dayHealthMetric?.sleepHours !== undefined
+                        ? `${dayHealthMetric.sleepHours}h`
+                        : '—'}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {dayHealthMetric?.sleepHours !== undefined
+                        ? dayHealthMetric.sleepHours >= 7
+                          ? 'Good recovery night'
+                          : 'Short sleep — prioritize rest'
+                        : 'Synced via Apple Health'}
+                    </p>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-2">
+                    <p className="text-xs font-bold text-slate-600">
+                      Activity Summary ({rangeDays}d)
+                    </p>
+                    <p className="text-xl font-extrabold text-slate-900">
+                      {woRows.length} workouts
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      {totalWoMin} active min ·{' '}
+                      {avgSteps ? `${avgSteps.toLocaleString()} avg steps/d` : '— steps'}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Row 2: Wide Correlation Chart + Meds / Last BM / Insights */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
