@@ -4,6 +4,7 @@ import {
   CalendarDays,
   HeartPulse,
   Pill,
+  RefreshCw,
   Settings,
   UtensilsCrossed,
   WifiOff,
@@ -11,6 +12,7 @@ import {
 import { ensureDefaultGoals } from './db/helpers';
 import { getLocalDateStr } from './utils/dateUtils';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { getSyncConfig, syncNow } from './services/cloudSync';
 import {
   importWeightRecords,
   parseShortcutWeightText,
@@ -39,7 +41,36 @@ export default function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncEnabled, setSyncEnabled] = useState(() => getSyncConfig().enabled);
   const isOnline = useOnlineStatus();
+
+  useEffect(() => {
+    setSyncEnabled(getSyncConfig().enabled);
+  }, [settingsOpen]);
+
+  useEffect(() => {
+    if (getSyncConfig().enabled && navigator.onLine) {
+      setSyncing(true);
+      void syncNow()
+        .catch(() => {
+          // Silent background sync failure on startup
+        })
+        .finally(() => setSyncing(false));
+    }
+  }, []);
+
+  const handleHeaderSync = async () => {
+    setSyncing(true);
+    try {
+      const res = await syncNow();
+      setToast(res.mergedRemote ? 'Synced with cloud vault' : 'Cloud backup updated');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Sync failed');
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   useEffect(() => {
     void ensureDefaultGoals();
@@ -96,6 +127,18 @@ export default function App() {
                 <WifiOff className="w-3 h-3" />
                 Offline
               </span>
+            )}
+            {syncEnabled && (
+              <button
+                type="button"
+                disabled={syncing || !isOnline}
+                onClick={() => void handleHeaderSync()}
+                className="p-2 rounded-xl text-teal-700 hover:bg-teal-50 active:bg-teal-100 disabled:opacity-40 transition-colors"
+                aria-label="Sync now"
+                title="Sync encrypted data"
+              >
+                <RefreshCw className={`w-5 h-5 ${syncing ? 'animate-spin' : ''}`} />
+              </button>
             )}
             <button
               type="button"

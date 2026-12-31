@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Cloud,
+  Copy,
   Database,
   Download,
   Eye,
   EyeOff,
   KeyRound,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Target,
   Trash2,
@@ -31,6 +34,16 @@ import {
   type AiConfig,
   type AiProviderId,
 } from '../services/aiVision';
+import {
+  checkSyncServer,
+  clearSyncConfig,
+  deleteCloudVault,
+  generateSyncCode,
+  getSyncConfig,
+  saveSyncConfig,
+  syncNow,
+  type CloudSyncConfig,
+} from '../services/cloudSync';
 
 interface SettingsModalProps {
   open: boolean;
@@ -54,10 +67,23 @@ export function SettingsModal({ open, onClose, onNotify }: SettingsModalProps) {
   );
   const [busyData, setBusyData] = useState(false);
 
+  const [syncConfig, setSyncConfig] = useState<CloudSyncConfig>(() => getSyncConfig());
+  const [showSyncCode, setShowSyncCode] = useState(false);
+  const [showSyncServer, setShowSyncServer] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [serverReady, setServerReady] = useState<boolean | null>(null);
+
   useEffect(() => {
     if (!open) return;
     setAiConfig(getAiConfig());
+    const loadedSync = getSyncConfig();
+    setSyncConfig(loadedSync);
     setTestResult(null);
+    setSyncStatus(null);
+    void checkSyncServer(loadedSync.serverUrl).then((r) =>
+      setServerReady(r.reachable && r.syncConfigured),
+    );
     void db.userGoals.get('default').then((g) => {
       if (g) {
         setFiberGoal(g.fiberGoal);
@@ -224,6 +250,81 @@ export function SettingsModal({ open, onClose, onNotify }: SettingsModalProps) {
       onNotify('All on-device data cleared');
     } finally {
       setBusyData(false);
+    }
+  };
+
+  const handleGenerateSyncCode = () => {
+    const code = generateSyncCode();
+    setSyncConfig((prev) => ({ ...prev, syncCode: code }));
+    setShowSyncCode(true);
+    setSyncStatus(null);
+  };
+
+  const handleCopySyncCode = async () => {
+    if (!syncConfig.syncCode.trim()) return;
+    try {
+      await navigator.clipboard.writeText(syncConfig.syncCode.trim());
+      onNotify('Sync Code copied to clipboard');
+    } catch {
+      onNotify('Could not copy automatically — reveal and copy manually.');
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setSyncBusy(true);
+    setSyncStatus(null);
+    try {
+      const res = await syncNow({
+        syncCode: syncConfig.syncCode,
+        serverUrl: syncConfig.serverUrl,
+      });
+      const updated = getSyncConfig();
+      setSyncConfig(updated);
+      setServerReady(true);
+      const msg = res.mergedRemote
+        ? 'Synced & merged with cloud vault'
+        : 'Encrypted backup uploaded to cloud vault';
+      setSyncStatus({ ok: true, msg });
+      onNotify(msg);
+    } catch (err) {
+      setSyncStatus({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Sync failed.',
+      });
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleDisconnectSync = () => {
+    clearSyncConfig();
+    setSyncConfig(getSyncConfig());
+    setSyncStatus({ ok: true, msg: 'Disconnected from this device (local logs kept).' });
+  };
+
+  const handleDeleteCloudVault = async () => {
+    if (
+      !window.confirm(
+        'Delete the encrypted copy stored on Cloudflare? Your local device logs will stay intact.',
+      )
+    ) {
+      return;
+    }
+    setSyncBusy(true);
+    setSyncStatus(null);
+    try {
+      await deleteCloudVault();
+      saveSyncConfig({ ...syncConfig, enabled: false, lastSyncedAt: null });
+      setSyncConfig(getSyncConfig());
+      setSyncStatus({ ok: true, msg: 'Cloud vault deleted.' });
+      onNotify('Encrypted cloud copy deleted');
+    } catch (err) {
+      setSyncStatus({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Could not delete cloud copy.',
+      });
+    } finally {
+      setSyncBusy(false);
     }
   };
 
@@ -471,6 +572,165 @@ export function SettingsModal({ open, onClose, onNotify }: SettingsModalProps) {
                 your device. If you enable AI Photo Estimation, only the compressed
                 meal photo and optional note are sent directly to your chosen
                 provider using your own key.
+              </p>
+            </div>
+          </section>
+
+          {/* Cloud Sync (Phone <-> Desktop, E2E Encrypted) */}
+          <section className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-teal-700" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  Cloud Sync (Phone ↔ Desktop)
+                </h3>
+              </div>
+              {syncConfig.enabled && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  Active
+                </span>
+              )}
+            </div>
+
+            {serverReady === false && !syncConfig.serverUrl.trim() && (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5 leading-relaxed">
+                This host doesn&apos;t have the Cloudflare sync API active yet. Deploy to
+                your Cloudflare domain (or enter your Worker URL below) to link phone and
+                desktop automatically.
+              </p>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Sync Code / Passphrase (same on phone &amp; computer)
+              </label>
+              <div className="flex gap-1.5">
+                <div className="relative flex-1">
+                  <input
+                    type={showSyncCode ? 'text' : 'password'}
+                    value={syncConfig.syncCode}
+                    onChange={(e) =>
+                      setSyncConfig((prev) => ({ ...prev, syncCode: e.target.value }))
+                    }
+                    placeholder="gut-xxxx-xxxx-xxxx"
+                    className="w-full pl-3 pr-9 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSyncCode((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                    aria-label={showSyncCode ? 'Hide sync code' : 'Show sync code'}
+                  >
+                    {showSyncCode ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleGenerateSyncCode}
+                  className="px-2.5 py-2 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold shrink-0"
+                >
+                  New
+                </button>
+                <button
+                  type="button"
+                  disabled={!syncConfig.syncCode.trim()}
+                  onClick={() => void handleCopySyncCode()}
+                  className="p-2 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 disabled:opacity-40 shrink-0"
+                  aria-label="Copy sync code"
+                >
+                  <Copy className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowSyncServer((v) => !v)}
+                className="text-[11px] font-semibold text-teal-700 hover:underline"
+              >
+                {showSyncServer ? 'Hide' : 'Custom'} Sync Server URL (optional)
+              </button>
+              {showSyncServer && (
+                <input
+                  type="url"
+                  value={syncConfig.serverUrl}
+                  onChange={(e) =>
+                    setSyncConfig((prev) => ({ ...prev, serverUrl: e.target.value }))
+                  }
+                  placeholder="Blank = same Cloudflare domain"
+                  className="mt-1.5 w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                />
+              )}
+            </div>
+
+            {syncConfig.lastSyncedAt && (
+              <p className="text-[11px] text-slate-500">
+                Last synced: {new Date(syncConfig.lastSyncedAt).toLocaleString()}
+              </p>
+            )}
+
+            {syncStatus && (
+              <div
+                className={`p-2.5 rounded-xl text-xs font-medium flex items-start gap-2 ${
+                  syncStatus.ok
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : 'bg-red-50 text-red-700 border border-red-200'
+                }`}
+              >
+                {syncStatus.ok && (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{syncStatus.msg}</span>
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={syncBusy || syncConfig.syncCode.trim().length < 8}
+                onClick={() => void handleSyncNow()}
+                className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {syncBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-4 h-4" />
+                )}
+                {syncConfig.enabled ? 'Sync Now' : 'Enable & Sync Now'}
+              </button>
+              {syncConfig.enabled && (
+                <button
+                  type="button"
+                  onClick={handleDisconnectSync}
+                  className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+
+            {syncConfig.enabled && (
+              <button
+                type="button"
+                disabled={syncBusy}
+                onClick={() => void handleDeleteCloudVault()}
+                className="text-[11px] font-semibold text-red-600 hover:underline"
+              >
+                Delete encrypted cloud copy
+              </button>
+            )}
+
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2 text-xs text-slate-600 leading-relaxed">
+              <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+              <p>
+                Your health data is encrypted with <strong>AES-GCM</strong> in your
+                browser before leaving your device. Cloudflare only stores encrypted
+                ciphertext and cannot read your logs.
               </p>
             </div>
           </section>

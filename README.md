@@ -22,6 +22,22 @@ https://ghaydu09-oss.github.io/gut-nutrition-tracker/
 - If you enable optional BYOK AI Photo Estimation, only the compressed meal photo and optional note are sent directly to your selected provider using your own key stored in `localStorage`.
 - *For personal tracking and informational purposes only. Not medical advice.*
 
+## Deploy to Your Cloudflare Domain (Workers + Encrypted Sync)
+Host the PWA and its same-origin AES-GCM encrypted sync API together on Cloudflare's free tier:
+
+```bash
+# 1. Sign in to Cloudflare
+npx wrangler login
+
+# 2. Create the KV namespace and copy the returned ID into wrangler.jsonc
+npx wrangler kv namespace create SYNC_VAULT
+
+# 3. Build & deploy
+npm run cf:deploy
+```
+
+Then attach your custom domain (e.g., `gut.yourdomain.com`) under **Cloudflare Dashboard → Workers & Pages → gut-nutrition-tracker → Settings → Domains & Routes**. Optionally put it behind **Cloudflare Access** (free up to 50 users) for an extra email-code login gate.
+
 ## Local Development
 ```bash
 npm install
