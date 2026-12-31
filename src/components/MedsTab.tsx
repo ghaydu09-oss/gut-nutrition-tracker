@@ -9,9 +9,11 @@ import {
   Pill,
   Plus,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { db } from '../db/database';
 import type { Medication, MedScheduleType } from '../db/types';
+import { MedImportModal } from './MedImportModal';
 import {
   formatDateTimeShort,
   getDateRangeStrings,
@@ -26,6 +28,7 @@ interface MedsTabProps {
 
 export function MedsTab({ selectedDateStr, onNotify }: MedsTabProps) {
   const [showForm, setShowForm] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState('');
   const [dosage, setDosage] = useState('');
@@ -133,17 +136,27 @@ export function MedsTab({ selectedDateStr, onNotify }: MedsTabProps) {
             Prescriptions, vitamins, fiber, and gut remedies
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (showForm) resetForm();
-            else setShowForm(true);
-          }}
-          className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center gap-1.5"
-        >
-          <Plus className="w-4 h-4" />
-          {showForm ? 'Close' : 'Add'}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Upload className="w-3.5 h-3.5 text-teal-700" />
+            Import
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (showForm) resetForm();
+              else setShowForm(true);
+            }}
+            className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            {showForm ? 'Close' : 'Add'}
+          </button>
+        </div>
       </div>
 
       {/* Add / Edit Form */}
@@ -478,6 +491,13 @@ export function MedsTab({ selectedDateStr, onNotify }: MedsTabProps) {
           </ul>
         )}
       </div>
+
+      <MedImportModal
+        open={importOpen}
+        existingMeds={meds}
+        onClose={() => setImportOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 }
