@@ -3,6 +3,7 @@ import {
   BarChart3,
   CalendarDays,
   HeartPulse,
+  Monitor,
   Pill,
   RefreshCw,
   Settings,
@@ -22,6 +23,7 @@ import { LogFoodTab } from './components/LogFoodTab';
 import { GutLogTab } from './components/GutLogTab';
 import { MedsTab } from './components/MedsTab';
 import { TrendsTab } from './components/TrendsTab';
+import { DesktopView } from './components/DesktopView';
 import { SettingsModal } from './components/SettingsModal';
 
 type TabId = 'today' | 'food' | 'gut' | 'meds' | 'trends';
@@ -34,7 +36,14 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof CalendarDays }> 
   { id: 'trends', label: 'Trends', icon: BarChart3 },
 ];
 
+function checkIsDesktopRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cleanPath = window.location.pathname.replace(/\/+$/, '');
+  return cleanPath.endsWith('/desktop') || window.location.hash === '#/desktop';
+}
+
 export default function App() {
+  const [isDesktopRoute, setIsDesktopRoute] = useState<boolean>(checkIsDesktopRoute);
   const [activeTab, setActiveTab] = useState<TabId>('today');
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() =>
     getLocalDateStr(),
@@ -42,17 +51,47 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [syncEnabled, setSyncEnabled] = useState(() => getSyncConfig().enabled);
+  const [syncConfigState, setSyncConfigState] = useState(() => getSyncConfig());
   const isOnline = useOnlineStatus();
+  const syncEnabled = syncConfigState.enabled;
 
   useEffect(() => {
-    setSyncEnabled(getSyncConfig().enabled);
+    const onRouteChange = () => setIsDesktopRoute(checkIsDesktopRoute());
+    window.addEventListener('popstate', onRouteChange);
+    window.addEventListener('hashchange', onRouteChange);
+    return () => {
+      window.removeEventListener('popstate', onRouteChange);
+      window.removeEventListener('hashchange', onRouteChange);
+    };
+  }, []);
+
+  const switchToDesktop = () => {
+    if (import.meta.env.BASE_URL === '/') {
+      window.history.pushState({}, '', '/desktop');
+    } else {
+      window.location.hash = '#/desktop';
+    }
+    setIsDesktopRoute(true);
+  };
+
+  const switchToMobile = () => {
+    if (import.meta.env.BASE_URL === '/') {
+      window.history.pushState({}, '', '/');
+    } else {
+      window.location.hash = '';
+    }
+    setIsDesktopRoute(false);
+  };
+
+  useEffect(() => {
+    setSyncConfigState(getSyncConfig());
   }, [settingsOpen]);
 
   useEffect(() => {
     if (getSyncConfig().enabled && navigator.onLine) {
       setSyncing(true);
       void syncNow()
+        .then(() => setSyncConfigState(getSyncConfig()))
         .catch(() => {
           // Silent background sync failure on startup
         })
@@ -64,6 +103,7 @@ export default function App() {
     setSyncing(true);
     try {
       const res = await syncNow();
+      setSyncConfigState(getSyncConfig());
       setToast(res.mergedRemote ? 'Synced with cloud vault' : 'Cloud backup updated');
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Sync failed');
@@ -103,6 +143,35 @@ export default function App() {
 
   const notify = (msg: string) => setToast(msg);
 
+  if (isDesktopRoute) {
+    return (
+      <>
+        <DesktopView
+          selectedDateStr={selectedDateStr}
+          onDateChange={setSelectedDateStr}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onSwitchToMobile={switchToMobile}
+          onNotify={notify}
+          isOnline={isOnline}
+          syncEnabled={syncEnabled}
+          syncing={syncing}
+          onSyncNow={() => void handleHeaderSync()}
+          lastSyncedAt={syncConfigState.lastSyncedAt}
+        />
+        {toast && (
+          <div className="fixed bottom-6 right-6 z-40 px-4 py-2.5 rounded-full bg-slate-900 text-white text-xs font-semibold shadow-lg whitespace-nowrap max-w-[92vw] truncate">
+            {toast}
+          </div>
+        )}
+        <SettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          onNotify={notify}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Sticky Top Header */}
@@ -140,6 +209,15 @@ export default function App() {
                 <RefreshCw className={`w-5 h-5 ${syncing ? 'animate-spin' : ''}`} />
               </button>
             )}
+            <button
+              type="button"
+              onClick={switchToDesktop}
+              className="p-2 rounded-xl text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition-colors"
+              aria-label="Open Desktop View"
+              title="Open Desktop View"
+            >
+              <Monitor className="w-5 h-5" />
+            </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
