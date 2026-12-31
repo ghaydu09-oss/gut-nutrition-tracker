@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { Camera, Loader2, Search, WifiOff, X } from 'lucide-react';
+import { Camera, ImagePlus, Loader2, Search, WifiOff, X } from 'lucide-react';
 import { lookupBarcode } from '../services/openFoodFacts';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { DraftFoodReview } from '../db/types';
@@ -19,6 +19,7 @@ export function BarcodeScanner({
 }: BarcodeScannerProps) {
   const isOnline = useOnlineStatus();
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   const handlingScanRef = useRef(false);
   const [scanning, setScanning] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -108,10 +109,42 @@ export function BarcodeScanner({
       setScanning(false);
       setError(
         err instanceof Error
-          ? `Camera error: ${err.message}. You can type the barcode below instead.`
-          : 'Could not open rear camera. You can type the barcode below instead.',
+          ? `Camera error: ${err.message}. You can upload a barcode photo or type the barcode below instead.`
+          : 'Could not open rear camera. You can upload a barcode photo or type the barcode below instead.',
       );
     }
+  };
+
+  const handlePhotoUpload = async (file: File | undefined) => {
+    if (!file) return;
+    if (!isOnline) {
+      setError('You are offline. Barcode lookup requires an internet connection.');
+      return;
+    }
+    await stopCamera();
+    setLoading(true);
+    setError('');
+
+    const fileScanner = new Html5Qrcode('barcode-file-reader');
+    let decoded = '';
+    try {
+      decoded = await fileScanner.scanFile(file, false);
+    } catch {
+      setLoading(false);
+      setError(
+        'Could not read a barcode from that photo. Try a closer, well-lit photo or type the UPC number below.',
+      );
+      return;
+    } finally {
+      try {
+        fileScanner.clear();
+      } catch {
+        // ignore clear errors
+      }
+    }
+
+    setManualCode(decoded);
+    await handleBarcodeLookup(decoded);
   };
 
   return (
@@ -154,6 +187,17 @@ export function BarcodeScanner({
             scanning ? 'min-h-[220px]' : 'hidden'
           }`}
         />
+        <div id="barcode-file-reader" className="hidden" />
+        <input
+          ref={uploadInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            void handlePhotoUpload(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
 
         {loading && (
           <div className="flex items-center justify-center gap-2 py-6 text-teal-700 text-sm font-semibold">
@@ -168,26 +212,35 @@ export function BarcodeScanner({
           </div>
         )}
 
-        <div className="flex gap-2">
+        <div className="grid grid-cols-2 gap-2.5">
           {!scanning ? (
             <button
               type="button"
               disabled={!isOnline || loading}
               onClick={startCamera}
-              className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-50"
+              className="flex items-center justify-center gap-2 py-3 px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold disabled:opacity-50"
             >
-              <Camera className="w-4 h-4" />
-              Open Rear Camera
+              <Camera className="w-4 h-4 shrink-0" />
+              Live Scan
             </button>
           ) : (
             <button
               type="button"
               onClick={() => void stopCamera()}
-              className="flex-1 py-3 px-4 rounded-xl bg-slate-800 text-white text-sm font-semibold"
+              className="py-3 px-3 rounded-xl bg-slate-800 text-white text-sm font-semibold"
             >
               Stop Camera
             </button>
           )}
+          <button
+            type="button"
+            disabled={!isOnline || loading}
+            onClick={() => uploadInputRef.current?.click()}
+            className="flex items-center justify-center gap-2 py-3 px-3 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold disabled:opacity-50"
+          >
+            <ImagePlus className="w-4 h-4 text-teal-700 shrink-0" />
+            Upload Photo
+          </button>
         </div>
 
         <div className="border-t border-slate-100 pt-3">
