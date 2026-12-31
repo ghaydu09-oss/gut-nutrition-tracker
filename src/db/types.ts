@@ -1,4 +1,4 @@
-export type FoodSource = 'manual' | 'barcode' | 'ocr' | 'ai_photo' | 'favorite';
+export type FoodSource = 'manual' | 'barcode' | 'ocr' | 'ai_photo' | 'favorite' | 'search';
 
 export type MealType = 'Breakfast' | 'Lunch' | 'Dinner' | 'Snack';
 

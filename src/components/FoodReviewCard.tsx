@@ -31,6 +31,7 @@ const SOURCE_LABELS: Record<DraftFoodReview['source'], string> = {
   ocr: 'Label OCR',
   ai_photo: 'AI Photo Estimate',
   favorite: 'My Meal',
+  search: 'Food Search',
 };
 
 function round1(val: number): number {

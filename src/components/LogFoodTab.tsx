@@ -17,6 +17,7 @@ import { BarcodeScanner } from './BarcodeScanner';
 import { LabelOcrScanner } from './LabelOcrScanner';
 import { AiPhotoLogger } from './AiPhotoLogger';
 import { MenuScanner } from './MenuScanner';
+import { FoodSearchLogger } from './FoodSearchLogger';
 import { FoodReviewCard } from './FoodReviewCard';
 import {
   formatDisplayDate,
@@ -24,7 +25,7 @@ import {
   timestampForDateStr,
 } from '../utils/dateUtils';
 
-type InputMode = 'none' | 'barcode' | 'ocr' | 'ai_photo' | 'menu';
+type InputMode = 'none' | 'search' | 'barcode' | 'ocr' | 'ai_photo' | 'menu';
 
 interface LogFoodTabProps {
   selectedDateStr: string;
@@ -139,6 +140,29 @@ export function LogFoodTab({
         </div>
       </div>
 
+      {/* Search Popular Foods Banner ($0 Open Food Facts) */}
+      <button
+        type="button"
+        onClick={() => setMode(mode === 'search' ? 'none' : 'search')}
+        className={`w-full flex items-center gap-3 p-3.5 rounded-2xl border text-left transition-all ${
+          mode === 'search'
+            ? 'border-teal-600 bg-teal-50 ring-2 ring-teal-200'
+            : 'border-slate-200 bg-white hover:border-teal-300 shadow-sm'
+        }`}
+      >
+        <span className="p-2.5 rounded-xl bg-teal-100 text-teal-800 shrink-0">
+          <Search className="w-5 h-5" />
+        </span>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-bold text-slate-900">
+            Search Popular Foods ($0)
+          </p>
+          <p className="text-xs text-slate-500 truncate">
+            Search Publix, grocery &amp; branded nutrition labels
+          </p>
+        </div>
+      </button>
+
       {/* 4 Input Method Cards */}
       <div className="grid grid-cols-2 gap-2.5">
         <button
@@ -237,6 +261,13 @@ export function LogFoodTab({
       </button>
 
       {/* Active Input Panel */}
+      {mode === 'search' && (
+        <FoodSearchLogger
+          selectedDateStr={selectedDateStr}
+          onResult={(d) => setDraft(d)}
+          onClose={() => setMode('none')}
+        />
+      )}
       {mode === 'menu' && (
         <MenuScanner
           selectedDateStr={selectedDateStr}
