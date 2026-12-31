@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   FileJson,
   FileUp,
   Loader2,
@@ -56,6 +57,7 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
   const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showManualSteps, setShowManualSteps] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [lastLog, setLastLog] = useState<AppleHealthSyncLog | null>(() =>
@@ -293,148 +295,202 @@ export function AppleHealthImportCard({ onNotify }: AppleHealthImportCardProps) 
 
       {tab === 'setup' ? (
         <div className="space-y-3">
-          {/* STEP 1: Tap-by-Tap */}
-          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
-            <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-              <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
-                1
-              </span>
-              Build the Shortcut on iPhone (2 Minutes)
-            </p>
-            <ol className="space-y-1.5 text-[11px] text-slate-700 list-decimal list-inside leading-relaxed">
-              <li>
-                Open Apple&apos;s <strong>Shortcuts</strong> app &rarr; tap{' '}
-                <strong>+</strong> &rarr; name it <strong>Sync Health</strong>.
-              </li>
-              <li>
-                Tap <strong>Add Action</strong> &rarr; search{' '}
-                <strong>Find Health Samples</strong> &rarr; set Type to{' '}
-                <strong>Steps</strong> &rarr; tap <strong>Add Filter</strong> &rarr;{' '}
-                <strong>Start Date</strong> <strong>is today</strong>.
-              </li>
-              <li>
-                Add action <strong>Calculate Statistics</strong> &rarr; set to{' '}
-                <strong>Sum</strong> of <strong>Health Samples</strong>.
-              </li>
-              <li>
-                <em>Optional:</em> Repeat steps 2&ndash;3 for{' '}
-                <strong>Active Energy</strong> (Sum), <strong>Water</strong> (Sum), or{' '}
-                <strong>Weight</strong> (Sort: Start Date, Latest First, Limit 1).
-              </li>
-              <li>
-                Add action <strong>Text</strong> &rarr; paste the 4-line template from
-                Step 2 below, then tap right after each colon (<code>:</code>) and pick
-                its matching result variable.
-              </li>
-              <li>
-                Add action <strong>Copy to Clipboard</strong> (set to copy{' '}
-                <strong>Text</strong>).
-              </li>
-            </ol>
-            <p className="text-[10px] text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-2 leading-snug">
-              <strong>No stress on formatting:</strong> Today&apos;s date is added
-              automatically, blank lines are ignored, and units like{' '}
-              <code>kcal</code>, <code>mL</code>, <code>fl oz</code>, or{' '}
-              <code>kg</code> convert automatically.
-            </p>
-          </div>
-
-          {/* STEP 2: Simple 4-Line Template */}
-          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
-                  2
-                </span>
-                Copy the Simple Template
+          {/* 1-TAP INSTALL CARD */}
+          <div className="p-3.5 rounded-xl border border-teal-300 bg-teal-50/70 space-y-2.5">
+            <div>
+              <p className="text-xs font-extrabold text-teal-950">
+                Ready-Made Apple-Signed Shortcut
               </p>
-              <button
-                type="button"
-                onClick={() => void handleCopyTemplate()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[10px] font-bold"
-              >
-                {copiedTemplate ? (
-                  <>
-                    <Check className="w-3 h-3" />
-                    Copied!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3" />
-                    Copy Simple Template
-                  </>
-                )}
-              </button>
+              <p className="text-[11px] text-teal-800 leading-snug mt-0.5">
+                Reads today&apos;s Steps, Active Energy, Water &amp; latest Weight, then
+                copies them straight to your clipboard.
+              </p>
             </div>
 
-            <pre className="p-2.5 rounded-lg bg-slate-900 text-emerald-200 overflow-x-auto text-xs leading-relaxed font-mono">
+            <a
+              href={`${import.meta.env.BASE_URL}Sync-Health.shortcut`}
+              download="Sync-Health.shortcut"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-2.5 px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm"
+            >
+              <Download className="w-4 h-4" />
+              Install iPhone Shortcut (1-Tap)
+            </a>
+
+            <ol className="space-y-1 text-[11px] text-teal-950 list-decimal list-inside leading-snug">
+              <li>
+                Tap <strong>Install iPhone Shortcut (1-Tap)</strong> on your iPhone
+                &rarr; tap <strong>Add Shortcut</strong>.
+              </li>
+              <li>
+                Run <strong>Sync Health</strong> once and tap <strong>Allow</strong> for
+                Apple Health.
+              </li>
+              <li>
+                Open this app and tap <strong>Sync Now</strong> on the{' '}
+                <strong>Today</strong> tab.
+              </li>
+            </ol>
+          </div>
+
+          {/* Collapsible manual fallback */}
+          <button
+            type="button"
+            onClick={() => setShowManualSteps((v) => !v)}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            <span>Or build it manually in Shortcuts (6 steps)</span>
+            {showManualSteps ? (
+              <ChevronUp className="w-4 h-4 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0" />
+            )}
+          </button>
+
+          {showManualSteps && (
+            <div className="space-y-3">
+              {/* STEP 1: Tap-by-Tap */}
+              <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                  <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                    1
+                  </span>
+                  Build the Shortcut on iPhone (2 Minutes)
+                </p>
+                <ol className="space-y-1.5 text-[11px] text-slate-700 list-decimal list-inside leading-relaxed">
+                  <li>
+                    Open Apple&apos;s <strong>Shortcuts</strong> app &rarr; tap{' '}
+                    <strong>+</strong> &rarr; name it <strong>Sync Health</strong>.
+                  </li>
+                  <li>
+                    Tap <strong>Add Action</strong> &rarr; search{' '}
+                    <strong>Find Health Samples</strong> &rarr; set Type to{' '}
+                    <strong>Steps</strong> &rarr; tap <strong>Add Filter</strong> &rarr;{' '}
+                    <strong>Start Date</strong> <strong>is today</strong>.
+                  </li>
+                  <li>
+                    Add action <strong>Calculate Statistics</strong> &rarr; set to{' '}
+                    <strong>Sum</strong> of <strong>Health Samples</strong>.
+                  </li>
+                  <li>
+                    <em>Optional:</em> Repeat steps 2&ndash;3 for{' '}
+                    <strong>Active Energy</strong> (Sum), <strong>Water</strong> (Sum),
+                    or <strong>Weight</strong> (Sort: Start Date, Latest First, Limit 1).
+                  </li>
+                  <li>
+                    Add action <strong>Text</strong> &rarr; paste the 4-line template
+                    from Step 2 below, then tap right after each colon (<code>:</code>)
+                    and pick its matching result variable.
+                  </li>
+                  <li>
+                    Add action <strong>Copy to Clipboard</strong> (set to copy{' '}
+                    <strong>Text</strong>).
+                  </li>
+                </ol>
+                <p className="text-[10px] text-teal-800 bg-teal-50 border border-teal-200 rounded-lg p-2 leading-snug">
+                  <strong>No stress on formatting:</strong> Today&apos;s date is added
+                  automatically, blank lines are ignored, and units like{' '}
+                  <code>kcal</code>, <code>mL</code>, <code>fl oz</code>, or{' '}
+                  <code>kg</code> convert automatically.
+                </p>
+              </div>
+
+              {/* STEP 2: Simple 4-Line Template */}
+              <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                      2
+                    </span>
+                    Copy the Simple Template
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyTemplate()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[10px] font-bold"
+                  >
+                    {copiedTemplate ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        Copy Simple Template
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <pre className="p-2.5 rounded-lg bg-slate-900 text-emerald-200 overflow-x-auto text-xs leading-relaxed font-mono">
 {`steps: 
 calories: 
 water: 
 weight: `}
-            </pre>
-            <p className="text-[10px] text-slate-500">
-              You can also add optional lines like <code>sleep: 7.2</code>,{' '}
-              <code>workout: CrossFit</code>, or <code>minutes: 45</code>.
-            </p>
+                </pre>
+                <p className="text-[10px] text-slate-500">
+                  You can also add optional lines like <code>sleep: 7.2</code>,{' '}
+                  <code>workout: CrossFit</code>, or <code>minutes: 45</code>.
+                </p>
 
-            {/* Advanced collapsible */}
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 pt-0.5"
-            >
-              {showAdvanced ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-              Advanced: Safari #health-import= URL &amp; JSON keys
-            </button>
-            {showAdvanced && (
-              <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2 text-[10px] text-slate-600">
-                <p>
-                  Only needed if you use Safari instead of the Home Screen app.
-                  Append URL-encoded JSON or Base64 after this URL:
-                </p>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    readOnly
-                    value={shortcutBaseUrl}
-                    className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-mono text-[10px] text-slate-700"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyBaseUrl()}
-                    className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 shrink-0"
-                    aria-label="Copy Safari URL"
-                  >
-                    {copiedUrl ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-                <p>
-                  JSON keys:{' '}
-                  <code>
-                    date, steps, workoutCalories, workoutMinutes, workoutType, waterOz,
-                    sleepHours, weightLbs
-                  </code>
-                </p>
+                {/* Advanced collapsible */}
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 pt-0.5"
+                >
+                  {showAdvanced ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                  Advanced: Safari #health-import= URL &amp; JSON keys
+                </button>
+                {showAdvanced && (
+                  <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2 text-[10px] text-slate-600">
+                    <p>
+                      Only needed if you use Safari instead of the Home Screen app.
+                      Append URL-encoded JSON or Base64 after this URL:
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        readOnly
+                        value={shortcutBaseUrl}
+                        className="flex-1 min-w-0 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 font-mono text-[10px] text-slate-700"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyBaseUrl()}
+                        className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 shrink-0"
+                        aria-label="Copy Safari URL"
+                      >
+                        {copiedUrl ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                    <p>
+                      JSON keys:{' '}
+                      <code>
+                        date, steps, workoutCalories, workoutMinutes, workoutType,
+                        waterOz, sleepHours, weightLbs
+                      </code>
+                    </p>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* STEP 3: Test & Daily Routine */}
           <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
-            <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-              <span className="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
-                3
-              </span>
-              Test &amp; Sync Daily
+            <p className="text-xs font-bold text-slate-900">
+              Test &amp; Sync Diagnostics
             </p>
             <p className="text-[11px] text-slate-600 leading-relaxed">
               Every day: run <strong>Sync Health</strong> on iPhone &rarr; open this app
