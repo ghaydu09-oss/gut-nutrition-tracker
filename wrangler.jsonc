@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "gut-nutrition-tracker",
+  "account_id": "5b8176972dcf18a837198375baf8b31e",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-31",
   "observability": {
@@ -9,6 +10,12 @@
       "enabled": true
     }
   },
+  "routes": [
+    {
+      "pattern": "health.littlebithoney.com",
+      "custom_domain": true
+    }
+  ],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -18,7 +25,7 @@
   "kv_namespaces": [
     {
       "binding": "SYNC_VAULT",
-      "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+      "id": "e52771499ed4450ea9f3199d666f437b"
     }
   ]
 }

@@ -2,7 +2,10 @@
 
 A private, installable, offline-first Progressive Web App for tracking daily nutrition (fiber, sugar, carbs, calories, protein, fat), water intake, bowel movements (Bristol Stool Scale 1–7), medications/supplements, gut symptoms, and weight.
 
-**Live HTTPS Demo / iPhone Install Link:**
+**Live Cloudflare Workers Domain (Encrypted Sync + PWA):**
+https://health.littlebithoney.com
+
+**GitHub Pages Mirror (Local-Only):**
 https://ghaydu09-oss.github.io/gut-nutrition-tracker/
 
 ## Key Features
@@ -22,21 +25,18 @@ https://ghaydu09-oss.github.io/gut-nutrition-tracker/
 - If you enable optional BYOK AI Photo Estimation, only the compressed meal photo and optional note are sent directly to your selected provider using your own key stored in `localStorage`.
 - *For personal tracking and informational purposes only. Not medical advice.*
 
-## Deploy to Your Cloudflare Domain (Workers + Encrypted Sync)
-Host the PWA and its same-origin AES-GCM encrypted sync API together on Cloudflare's free tier:
+## Deploy to Cloudflare Workers (`health.littlebithoney.com`)
+`wrangler.jsonc` is already configured with the `health.littlebithoney.com` custom domain route and the `SYNC_VAULT` KV namespace.
 
 ```bash
-# 1. Sign in to Cloudflare
+# 1. Sign in to Cloudflare once
 npx wrangler login
 
-# 2. Create the KV namespace and copy the returned ID into wrangler.jsonc
-npx wrangler kv namespace create SYNC_VAULT
-
-# 3. Build & deploy
+# 2. Build & deploy (automatically creates DNS + SSL for health.littlebithoney.com)
 npm run cf:deploy
 ```
 
-Then attach your custom domain (e.g., `gut.yourdomain.com`) under **Cloudflare Dashboard → Workers & Pages → gut-nutrition-tracker → Settings → Domains & Routes**. Optionally put it behind **Cloudflare Access** (free up to 50 users) for an extra email-code login gate.
+Optionally put `health.littlebithoney.com` behind **Cloudflare Access** (free up to 50 users) for an extra email-code login gate.
 
 ## Local Development
 ```bash
