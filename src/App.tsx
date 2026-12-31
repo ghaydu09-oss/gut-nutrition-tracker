@@ -31,10 +31,7 @@ import {
   importWeightRecords,
   parseShortcutWeightText,
 } from './services/weightImport';
-import {
-  parseAppleHealthPayload,
-  upsertAppleHealthDays,
-} from './services/appleHealth';
+import { importAppleHealthText } from './services/appleHealth';
 import { TodayTab } from './components/TodayTab';
 import { LogFoodTab } from './components/LogFoodTab';
 import { GutLogTab } from './components/GutLogTab';
@@ -73,6 +70,9 @@ export default function App() {
     getLocalDateStr(),
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<
+    'apple_health' | null
+  >(null);
   const [toast, setToast] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncConfigState, setSyncConfigState] = useState(() => getSyncConfig());
@@ -213,8 +213,7 @@ export default function App() {
       }
       void (async () => {
         try {
-          const days = parseAppleHealthPayload(rawPayload);
-          const res = await upsertAppleHealthDays(days, 'shortcut');
+          const res = await importAppleHealthText(rawPayload, 'URL Hash');
           setToast(res.summaryText);
         } catch (err) {
           setToast(
@@ -291,13 +290,18 @@ export default function App() {
         )}
         <SettingsModal
           open={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
+          focusSection={settingsFocusSection}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsFocusSection(null);
+          }}
           onNotify={notify}
           onOpenAuth={openAuthScreen}
           onSignedOut={() => {
             setAuthSession(null);
             setGuest(false);
             setSettingsOpen(false);
+            setSettingsFocusSection(null);
           }}
         />
       </>
@@ -420,6 +424,10 @@ export default function App() {
             onNotify={notify}
             onGoToLogFood={() => setActiveTab('food')}
             onGoToGutLog={() => setActiveTab('gut')}
+            onOpenAppleHealthSetup={() => {
+              setSettingsFocusSection('apple_health');
+              setSettingsOpen(true);
+            }}
           />
         )}
         {activeTab === 'food' && (
@@ -483,13 +491,18 @@ export default function App() {
       {/* Settings Modal */}
       <SettingsModal
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        focusSection={settingsFocusSection}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsFocusSection(null);
+        }}
         onNotify={notify}
         onOpenAuth={openAuthScreen}
         onSignedOut={() => {
           setAuthSession(null);
           setGuest(false);
           setSettingsOpen(false);
+          setSettingsFocusSection(null);
         }}
       />
     </div>

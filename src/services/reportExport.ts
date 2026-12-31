@@ -1,7 +1,9 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { db } from '../db/database';
+import { DEFAULT_GOALS } from '../db/helpers';
 import { getDatesBetween, formatTime } from '../utils/dateUtils';
+import { computeDailyFuelTargets } from '../utils/muscleFuel';
 import {
   formatNutritionBadge,
   safeNum,
@@ -26,15 +28,19 @@ function csvCell(val: unknown): string {
 
 async function gatherRangeData(startDateStr: string, endDateStr: string) {
   const dates = getDatesBetween(startDateStr, endDateStr);
-  const [foods, bowels, meds, medLogs, waters, weights, healthMetrics] = await Promise.all([
-    db.foodLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
-    db.bowelLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
-    db.medications.toArray(),
-    db.medLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
-    db.waterLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
-    db.weightLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
-    db.healthMetrics.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
-  ]);
+  const [foods, bowels, meds, medLogs, waters, weights, healthMetrics, bodyMeasurements, goalsRow] =
+    await Promise.all([
+      db.foodLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
+      db.bowelLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
+      db.medications.toArray(),
+      db.medLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
+      db.waterLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
+      db.weightLogs.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
+      db.healthMetrics.where('dateStr').between(startDateStr, endDateStr, true, true).toArray(),
+      db.bodyMeasurements.orderBy('dateStr').toArray(),
+      db.userGoals.get('default'),
+    ]);
+  const goals = goalsRow ?? DEFAULT_GOALS;
 
   foods.sort((a, b) => a.timestamp - b.timestamp);
   bowels.sort((a, b) => a.timestamp - b.timestamp);
@@ -119,14 +125,28 @@ async function gatherRangeData(startDateStr: string, endDateStr: string) {
       : null,
   };
 
-  return { dates, foods, bowels, meds, medLogs, waters, weights, daily, summary };
+  return {
+    dates,
+    foods,
+    bowels,
+    meds,
+    medLogs,
+    waters,
+    weights,
+    healthMetrics,
+    bodyMeasurements,
+    goals,
+    daily,
+    summary,
+  };
 }
 
 export async function exportDoctorPdf(
   startDateStr: string,
   endDateStr: string,
 ): Promise<void> {
-  const { daily, bowels, meds, summary } = await gatherRangeData(startDateStr, endDateStr);
+  const { daily, bowels, meds, summary, goals, healthMetrics, bodyMeasurements } =
+    await gatherRangeData(startDateStr, endDateStr);
 
   const doc = new jsPDF({ unit: 'pt', format: 'letter' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -203,6 +223,87 @@ export async function exportDoctorPdf(
   });
 
   y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 100) + 22;
+
+  // Optional Training & Body Progress block in Muscle Gain mode
+  if (goals.goalMode === 'muscle_gain') {
+    if (y > pageHeight - 130) {
+      doc.addPage();
+      y = 48;
+    }
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Training & Body Progress (Build Muscle Mode)', margin, y);
+    y += 8;
+
+    let workoutDays = 0;
+    let totalWorkoutMin = 0;
+    let workoutFuelHits = 0;
+    let proteinHits = 0;
+    let trackedCount = 0;
+    for (const d of daily) {
+      const hm = healthMetrics.find((h) => h.dateStr === d.dateStr);
+      const targets = computeDailyFuelTargets(goals, hm);
+      if (d.hasLogs) {
+        trackedCount++;
+        if (d.protein >= targets.proteinGoal) proteinHits++;
+      }
+      if (targets.workoutMinutes > 0 || targets.workoutCalories > 0) {
+        workoutDays++;
+        totalWorkoutMin += targets.workoutMinutes;
+        if (d.calories >= targets.todayCalorieTarget) workoutFuelHits++;
+      }
+    }
+
+    const fmtMeasureDelta = (
+      key: 'hipsGlutesIn' | 'waistIn' | 'thighIn' | 'armIn' | 'chestShouldersIn',
+    ) => {
+      const list = bodyMeasurements.filter(
+        (m) => typeof m[key] === 'number' && (m[key] as number) > 0,
+      );
+      if (!list.length) return '—';
+      const first = list[0][key] as number;
+      const last = list[list.length - 1][key] as number;
+      const delta = round1(last - first);
+      return list.length >= 2
+        ? `${last}" (${delta >= 0 ? '+' : ''}${delta}")`
+        : `${last}"`;
+    };
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [['Training / Fuel Metric', 'Result', 'Body Measurement', 'Latest (vs. Start)']],
+      body: [
+        [
+          'Workouts Logged',
+          `${workoutDays} (${totalWorkoutMin} min)`,
+          'Hips / Glutes',
+          fmtMeasureDelta('hipsGlutesIn'),
+        ],
+        [
+          'Protein Floor Hit',
+          `${proteinHits} / ${trackedCount} tracked days`,
+          'Waist',
+          fmtMeasureDelta('waistIn'),
+        ],
+        [
+          'Workout Fuel Target Hit',
+          `${workoutFuelHits} / ${workoutDays} workout days`,
+          'Thigh / Arm / Chest',
+          `${fmtMeasureDelta('thighIn')} | ${fmtMeasureDelta('armIn')} | ${fmtMeasureDelta('chestShouldersIn')}`,
+        ],
+      ],
+      theme: 'grid',
+      headStyles: { fillColor: [5, 150, 105], fontSize: 8.5 },
+      styles: { fontSize: 8.5, cellPadding: 4.5 },
+      columnStyles: {
+        0: { fontStyle: 'bold', fillColor: [248, 250, 252] },
+        2: { fontStyle: 'bold', fillColor: [248, 250, 252] },
+      },
+    });
+
+    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 80) + 22;
+  }
 
   // Active Medications & Supplements
   doc.setFontSize(12);

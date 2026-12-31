@@ -1,6 +1,7 @@
 import { db } from './database';
 import type {
   BackupPayload,
+  BodyMeasurement,
   BowelLog,
   BristolType,
   FoodLog,
@@ -21,6 +22,13 @@ export const DEFAULT_GOALS: UserGoals = {
   carbsGoal: 150,
   waterGoal: 64,
   weightUnit: 'lb',
+  goalMode: 'gut_maintain',
+  baseCalories: 1800,
+  dailySurplusKcal: 250,
+  proteinGoal: 115,
+  fatGoal: 55,
+  baseCarbs: 200,
+  workoutEatBackPct: 100,
 };
 
 export async function ensureDefaultGoals(): Promise<UserGoals> {
@@ -40,6 +48,7 @@ export async function exportBackupJson(): Promise<BackupPayload> {
     waterLogs,
     weightLogs,
     healthMetrics,
+    bodyMeasurements,
     userGoals,
   ] = await Promise.all([
     db.foodLogs.toArray(),
@@ -50,12 +59,13 @@ export async function exportBackupJson(): Promise<BackupPayload> {
     db.waterLogs.toArray(),
     db.weightLogs.toArray(),
     db.healthMetrics.toArray(),
+    db.bodyMeasurements.toArray(),
     db.userGoals.toArray(),
   ]);
 
   return {
     app: 'GutTracker',
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
     data: {
       foodLogs,
@@ -66,6 +76,7 @@ export async function exportBackupJson(): Promise<BackupPayload> {
       waterLogs,
       weightLogs,
       healthMetrics,
+      bodyMeasurements,
       userGoals,
     },
   };
@@ -95,6 +106,7 @@ export async function importBackupJson(payload: BackupPayload): Promise<void> {
       db.waterLogs,
       db.weightLogs,
       db.healthMetrics,
+      db.bodyMeasurements,
       db.userGoals,
     ],
     async () => {
@@ -107,6 +119,7 @@ export async function importBackupJson(payload: BackupPayload): Promise<void> {
         db.waterLogs.clear(),
         db.weightLogs.clear(),
         db.healthMetrics.clear(),
+        db.bodyMeasurements.clear(),
         db.userGoals.clear(),
       ]);
 
@@ -134,6 +147,9 @@ export async function importBackupJson(payload: BackupPayload): Promise<void> {
       if (Array.isArray(payload.data.healthMetrics) && payload.data.healthMetrics.length) {
         await db.healthMetrics.bulkPut(payload.data.healthMetrics);
       }
+      if (Array.isArray(payload.data.bodyMeasurements) && payload.data.bodyMeasurements.length) {
+        await db.bodyMeasurements.bulkPut(payload.data.bodyMeasurements);
+      }
       if (Array.isArray(payload.data.userGoals) && payload.data.userGoals.length) {
         await db.userGoals.bulkPut(payload.data.userGoals);
       } else {
@@ -155,6 +171,7 @@ export async function clearAllData(): Promise<void> {
       db.waterLogs,
       db.weightLogs,
       db.healthMetrics,
+      db.bodyMeasurements,
       db.userGoals,
     ],
     async () => {
@@ -167,6 +184,7 @@ export async function clearAllData(): Promise<void> {
         db.waterLogs.clear(),
         db.weightLogs.clear(),
         db.healthMetrics.clear(),
+        db.bodyMeasurements.clear(),
         db.userGoals.clear(),
       ]);
       await db.userGoals.put(DEFAULT_GOALS);
@@ -439,17 +457,70 @@ export async function loadSampleData(): Promise<void> {
     5.8, 5.5, 6.1, 7.2, 7.8, 7.6, 6.8,
     6.4, 5.9, 7.1, 7.5, 8.0, 7.4, 7.2,
   ];
+  const sampleWorkouts: Record<number, { type: string; minutes: number; kcal: number }> = {
+    1: { type: 'Cross Training', minutes: 45, kcal: 360 },
+    3: { type: 'Functional Strength Training', minutes: 50, kcal: 310 },
+    5: { type: 'HIIT', minutes: 40, kcal: 390 },
+    8: { type: 'Traditional Strength Training', minutes: 45, kcal: 280 },
+    10: { type: 'Cross Training', minutes: 50, kcal: 410 },
+    13: { type: 'HIIT', minutes: 45, kcal: 380 },
+  };
   const healthRows: HealthMetric[] = sampleSteps.map((steps, idx) => {
     const offset = idx - (sampleSteps.length - 1);
     const dateStr = shiftDateStr(today, offset);
+    const wo = sampleWorkouts[idx];
     return {
       dateStr,
       steps,
       sleepHours: sampleSleep[idx],
       weightLbs: sampleWeights[idx],
+      ...(wo
+        ? {
+            workoutType: wo.type,
+            workoutMinutes: wo.minutes,
+            workoutCalories: wo.kcal,
+          }
+        : {}),
       source: 'shortcut',
       updatedAt: Date.now(),
     };
   });
   await db.healthMetrics.bulkPut(healthRows);
+
+  // Sample body measurements (baseline -> midpoint -> latest)
+  const sampleMeasurements: BodyMeasurement[] = [
+    {
+      dateStr: shiftDateStr(today, -13),
+      weightLbs: sampleWeights[0],
+      waistIn: 27.5,
+      hipsGlutesIn: 37.25,
+      thighIn: 21.5,
+      armIn: 11.0,
+      chestShouldersIn: 34.5,
+      notes: 'Starting baseline',
+      timestamp: timestampForDateStr(shiftDateStr(today, -13), 7, 20),
+    },
+    {
+      dateStr: shiftDateStr(today, -6),
+      weightLbs: sampleWeights[7],
+      waistIn: 27.5,
+      hipsGlutesIn: 37.5,
+      thighIn: 21.75,
+      armIn: 11.1,
+      chestShouldersIn: 34.75,
+      timestamp: timestampForDateStr(shiftDateStr(today, -6), 7, 20),
+    },
+    {
+      dateStr: today,
+      weightLbs: sampleWeights[13],
+      waistIn: 27.4,
+      hipsGlutesIn: 38.0,
+      thighIn: 22.0,
+      armIn: 11.25,
+      chestShouldersIn: 35.0,
+      notes: 'Feeling stronger on squats',
+      timestamp: timestampForDateStr(today, 7, 20),
+    },
+  ];
+  await db.bodyMeasurements.bulkAdd(sampleMeasurements);
 }

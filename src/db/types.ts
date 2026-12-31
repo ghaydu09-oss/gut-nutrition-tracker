@@ -10,6 +10,8 @@ export type WeightSource = 'manual' | 'apple_health' | 'renpho_csv' | 'shortcut'
 
 export type WeightUnit = 'lb' | 'kg';
 
+export type GoalMode = 'gut_maintain' | 'muscle_gain';
+
 export type HealthMetricSource = 'shortcut' | 'xml_export' | 'manual';
 
 export interface HealthMetric {
@@ -19,8 +21,24 @@ export interface HealthMetric {
   steps?: number;
   sleepHours?: number;
   weightLbs?: number;
+  workoutMinutes?: number;
+  workoutCalories?: number;
+  workoutType?: string;
   source: HealthMetricSource;
   updatedAt: number;
+}
+
+export interface BodyMeasurement {
+  id?: number;
+  dateStr: string;
+  weightLbs?: number;
+  waistIn?: number;
+  hipsGlutesIn?: number;
+  thighIn?: number;
+  armIn?: number;
+  chestShouldersIn?: number;
+  notes?: string;
+  timestamp: number;
 }
 
 export interface MacroTotals {
@@ -114,6 +132,13 @@ export interface UserGoals {
   carbsGoal: number;
   waterGoal: number;
   weightUnit?: WeightUnit;
+  goalMode?: GoalMode;
+  baseCalories?: number;
+  dailySurplusKcal?: number;
+  proteinGoal?: number;
+  fatGoal?: number;
+  baseCarbs?: number;
+  workoutEatBackPct?: number;
 }
 
 export interface AiMealItem extends MacroTotals {
@@ -131,7 +156,7 @@ export interface AiMealEstimate {
 
 export interface BackupPayload {
   app: 'GutTracker';
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
   exportedAt: string;
   data: {
     foodLogs: FoodLog[];
@@ -142,6 +167,7 @@ export interface BackupPayload {
     waterLogs: WaterLog[];
     weightLogs?: WeightLog[];
     healthMetrics?: HealthMetric[];
+    bodyMeasurements?: BodyMeasurement[];
     userGoals: UserGoals[];
   };
 }

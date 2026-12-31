@@ -9,11 +9,14 @@ import {
 import { KG_TO_LB } from './weightImport';
 
 export const SYNC_APPLE_HEALTH_WATER_KEY = 'gut_tracker_apple_health_sync_water';
+export const APPLE_HEALTH_LAST_SYNC_KEY = 'gut_tracker_apple_health_last_sync';
+export const APPLE_HEALTH_SYNC_EVENT = 'gut-apple-health-sync-updated';
 
 const CHUNK_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB slices for mobile Safari safety
 const ML_TO_OZ = 0.0338140227;
 const L_TO_OZ = 33.8140227;
 const CUP_TO_OZ = 8;
+const KJ_TO_KCAL = 0.239005736;
 
 const ASLEEP_VALUES = new Set([
   'HKCategoryValueSleepAnalysisAsleep',
@@ -23,12 +26,50 @@ const ASLEEP_VALUES = new Set([
   'HKCategoryValueSleepAnalysisAsleepUnspecified',
 ]);
 
+const WORKOUT_TYPE_MAP: Record<string, string> = {
+  HKWorkoutActivityTypeHighIntensityIntervalTraining: 'HIIT',
+  HKWorkoutActivityTypeCrossTraining: 'Cross Training',
+  HKWorkoutActivityTypeFunctionalStrengthTraining: 'Functional Strength Training',
+  HKWorkoutActivityTypeTraditionalStrengthTraining: 'Traditional Strength Training',
+  HKWorkoutActivityTypeRunning: 'Running',
+  HKWorkoutActivityTypeWalking: 'Walking',
+  HKWorkoutActivityTypeCycling: 'Cycling',
+  HKWorkoutActivityTypeSwimming: 'Swimming',
+  HKWorkoutActivityTypeYoga: 'Yoga',
+  HKWorkoutActivityTypePilates: 'Pilates',
+  HKWorkoutActivityTypeRowing: 'Rowing',
+  HKWorkoutActivityTypeElliptical: 'Elliptical',
+  HKWorkoutActivityTypeStairClimbing: 'Stair Climbing',
+  HKWorkoutActivityTypeCoreTraining: 'Core Training',
+  HKWorkoutActivityTypeHiking: 'Hiking',
+  HKWorkoutActivityTypeMixedCardio: 'Mixed Cardio',
+};
+
+export type AppleHealthSyncChannel =
+  | 'Clipboard'
+  | 'URL Hash'
+  | 'XML'
+  | 'JSON File'
+  | 'Test Sync';
+
 export interface AppleHealthDayInput {
   dateStr: string;
   waterOz?: number;
   steps?: number;
   sleepHours?: number;
   weightLbs?: number;
+  workoutMinutes?: number;
+  workoutCalories?: number;
+  workoutType?: string;
+}
+
+export interface AppleHealthSyncLog {
+  timestamp: number;
+  channel: AppleHealthSyncChannel;
+  ok: boolean;
+  parsedSummary?: string;
+  parsedDay?: AppleHealthDayInput;
+  error?: string;
 }
 
 export interface AppleHealthImportResult {
@@ -52,6 +93,7 @@ export interface XmlParseResult {
   avgSleepHours: number | null;
   waterDays: number;
   weightDays: number;
+  workoutDays: number;
   rangeDays: number;
 }
 
@@ -70,6 +112,36 @@ export function setSyncAppleHealthWater(enabled: boolean): void {
     localStorage.setItem(SYNC_APPLE_HEALTH_WATER_KEY, enabled ? '1' : '0');
   } catch {
     // ignore storage errors
+  }
+}
+
+export function getLastAppleHealthSyncLog(): AppleHealthSyncLog | null {
+  try {
+    const raw = localStorage.getItem(APPLE_HEALTH_LAST_SYNC_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AppleHealthSyncLog>;
+    if (typeof parsed.timestamp !== 'number' || !parsed.channel) return null;
+    return {
+      timestamp: parsed.timestamp,
+      channel: parsed.channel,
+      ok: Boolean(parsed.ok),
+      parsedSummary: parsed.parsedSummary,
+      parsedDay: parsed.parsedDay,
+      error: parsed.error,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function recordAppleHealthSyncLog(entry: AppleHealthSyncLog): void {
+  try {
+    localStorage.setItem(APPLE_HEALTH_LAST_SYNC_KEY, JSON.stringify(entry));
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(APPLE_HEALTH_SYNC_EVENT, { detail: entry }));
   }
 }
 
@@ -121,6 +193,19 @@ function decodeBase64Utf8(input: string): string {
   return new TextDecoder('utf-8').decode(bytes);
 }
 
+function normalizeWorkoutTypeLabel(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return 'Workout';
+  if (WORKOUT_TYPE_MAP[clean]) return WORKOUT_TYPE_MAP[clean];
+  if (clean.startsWith('HKWorkoutActivityType')) {
+    return clean
+      .slice('HKWorkoutActivityType'.length)
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .trim();
+  }
+  return clean;
+}
+
 function normalizeDayObject(obj: unknown): AppleHealthDayInput | null {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const rec = obj as Record<string, unknown>;
@@ -131,6 +216,12 @@ function normalizeDayObject(obj: unknown): AppleHealthDayInput | null {
   const rawSteps = toPositiveNumber(rec.steps);
   const rawSleep = toPositiveNumber(rec.sleepHours ?? rec.sleep);
   const rawWeight = toPositiveNumber(rec.weightLbs ?? rec.weight);
+  const rawWorkoutMin = toPositiveNumber(rec.workoutMinutes);
+  const rawWorkoutKcal = toPositiveNumber(rec.workoutCalories ?? rec.activeEnergy);
+  const rawWorkoutType =
+    typeof rec.workoutType === 'string' && rec.workoutType.trim()
+      ? normalizeWorkoutTypeLabel(rec.workoutType)
+      : undefined;
 
   const day: AppleHealthDayInput = { dateStr };
   if (rawWater !== undefined && rawWater <= 500) {
@@ -145,12 +236,23 @@ function normalizeDayObject(obj: unknown): AppleHealthDayInput | null {
   if (rawWeight !== undefined && rawWeight >= 20 && rawWeight <= 1000) {
     day.weightLbs = round1(rawWeight);
   }
+  if (rawWorkoutMin !== undefined && rawWorkoutMin <= 1440) {
+    day.workoutMinutes = Math.round(rawWorkoutMin);
+  }
+  if (rawWorkoutKcal !== undefined && rawWorkoutKcal <= 10_000) {
+    day.workoutCalories = Math.round(rawWorkoutKcal);
+  }
+  if (rawWorkoutType && (day.workoutMinutes !== undefined || day.workoutCalories !== undefined)) {
+    day.workoutType = rawWorkoutType;
+  }
 
   if (
     day.waterOz === undefined &&
     day.steps === undefined &&
     day.sleepHours === undefined &&
-    day.weightLbs === undefined
+    day.weightLbs === undefined &&
+    day.workoutMinutes === undefined &&
+    day.workoutCalories === undefined
   ) {
     return null;
   }
@@ -220,15 +322,22 @@ export function parseAppleHealthPayload(raw: string): AppleHealthDayInput[] {
 
   if (days.length === 0) {
     throw new Error(
-      'No valid Apple Health metrics found (expected date plus positive waterOz, steps, sleepHours, or weightLbs).',
+      'No valid Apple Health metrics found (expected "date" plus at least one positive value like steps, workoutCalories, waterOz, sleepHours, or weightLbs).',
     );
   }
 
   return days;
 }
 
-export function formatDaySummary(day: AppleHealthDayInput): string {
+export function formatDaySummary(day: Partial<AppleHealthDayInput>): string {
   const parts: string[] = [];
+  if (day.workoutCalories !== undefined || day.workoutMinutes !== undefined) {
+    const wLabel = day.workoutType || 'Workout';
+    const wDetail: string[] = [];
+    if (day.workoutMinutes !== undefined) wDetail.push(`${day.workoutMinutes} min`);
+    if (day.workoutCalories !== undefined) wDetail.push(`${day.workoutCalories} kcal`);
+    parts.push(`${wLabel} ${wDetail.join(' ')}`);
+  }
   if (day.steps !== undefined) parts.push(`${day.steps.toLocaleString()} steps`);
   if (day.waterOz !== undefined) parts.push(`${round1(day.waterOz)} oz water`);
   if (day.sleepHours !== undefined) parts.push(`${round1(day.sleepHours)}h sleep`);
@@ -270,6 +379,9 @@ export async function upsertAppleHealthDays(
           steps: incoming.steps ?? existing?.steps,
           sleepHours: incoming.sleepHours ?? existing?.sleepHours,
           weightLbs: incoming.weightLbs ?? existing?.weightLbs,
+          workoutMinutes: incoming.workoutMinutes ?? existing?.workoutMinutes,
+          workoutCalories: incoming.workoutCalories ?? existing?.workoutCalories,
+          workoutType: incoming.workoutType ?? existing?.workoutType,
           source,
           updatedAt: now,
         };
@@ -295,7 +407,6 @@ export async function upsertAppleHealthDays(
                 timestamp: timestampForDateStr(incoming.dateStr, 23, 55),
                 source: 'apple_health',
               });
-              // Remove any stray duplicate apple_health rows if present
               if (appleEntries.length > 1) {
                 const dupIds = appleEntries
                   .slice(1)
@@ -357,7 +468,7 @@ export async function upsertAppleHealthDays(
   const details = formatDaySummary(latestDay);
   const summaryText =
     sortedDays.length === 1
-      ? `Synced Apple Health data for ${labelDate}${details ? ` (${details})` : ''}`
+      ? `Synced Apple Health (${labelDate})${details ? `: ${details}` : ''}`
       : `Synced ${sortedDays.length} days from Apple Health (latest: ${labelDate}${details ? ` — ${details}` : ''})`;
 
   return {
@@ -365,6 +476,35 @@ export async function upsertAppleHealthDays(
     latestDay,
     summaryText,
   };
+}
+
+export async function importAppleHealthText(
+  raw: string,
+  channel: AppleHealthSyncChannel,
+  options?: { syncWater?: boolean },
+): Promise<AppleHealthImportResult> {
+  try {
+    const days = parseAppleHealthPayload(raw);
+    const res = await upsertAppleHealthDays(days, 'shortcut', options);
+    recordAppleHealthSyncLog({
+      timestamp: Date.now(),
+      channel,
+      ok: true,
+      parsedSummary: res.latestDay ? formatDaySummary(res.latestDay) : res.summaryText,
+      parsedDay: res.latestDay ?? undefined,
+    });
+    return res;
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Could not import Apple Health payload.';
+    recordAppleHealthSyncLog({
+      timestamp: Date.now(),
+      channel,
+      ok: false,
+      error: msg,
+    });
+    throw err;
+  }
 }
 
 // --- Memory-safe chunked export.xml streaming parser ---
@@ -379,13 +519,18 @@ interface StepInterval extends Interval {
   isWatch: boolean;
 }
 
+interface DailyWorkoutAccum {
+  minutes: number;
+  calories: number;
+  types: string[];
+}
+
 function getAttr(tag: string, name: string): string {
   const m = tag.match(new RegExp(`${name}="([^"]*)"`));
   return m ? m[1] : '';
 }
 
 function parseAppleDate(raw: string): number | null {
-  // Format: "2026-12-31 07:10:00 -0500"
   const m = raw.match(
     /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s*([+-]\d{2}):?(\d{2})?$/,
   );
@@ -446,6 +591,12 @@ function convertWaterToOz(value: number, unit: string): number | null {
   return value * ML_TO_OZ;
 }
 
+function convertEnergyToKcal(value: number, unit: string): number {
+  const u = unit.trim().toLowerCase();
+  if (u === 'kj') return value * KJ_TO_KCAL;
+  return value;
+}
+
 export async function parseAppleHealthXmlFile(
   file: File,
   rangeDays: number,
@@ -460,10 +611,12 @@ export async function parseAppleHealthXmlFile(
   const waterByDate = new Map<string, number>();
   const weightByDate = new Map<string, { ts: number; lbs: number }>();
   const sleepByDate = new Map<string, Interval[]>();
+  const workoutsByDate = new Map<string, DailyWorkoutAccum>();
 
   let offset = 0;
   let leftover = '';
   let matchedRecords = 0;
+  let activeWorkout: { dateStr: string; caloriesAdded: boolean } | null = null;
 
   while (offset < file.size) {
     const end = Math.min(offset + CHUNK_SIZE_BYTES, file.size);
@@ -475,6 +628,69 @@ export async function parseAppleHealthXmlFile(
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+
+      // Handle nested <WorkoutStatistics> for iOS 16+ exports that omit totalEnergyBurned
+      if (activeWorkout) {
+        if (
+          !activeWorkout.caloriesAdded &&
+          line.includes('<WorkoutStatistics ') &&
+          line.includes('HKQuantityTypeIdentifierActiveEnergyBurned')
+        ) {
+          const sumVal = parseFloat(getAttr(line, 'sum'));
+          if (Number.isFinite(sumVal) && sumVal > 0) {
+            const kcal = convertEnergyToKcal(sumVal, getAttr(line, 'unit'));
+            const acc = workoutsByDate.get(activeWorkout.dateStr);
+            if (acc) {
+              acc.calories += kcal;
+              activeWorkout.caloriesAdded = true;
+            }
+          }
+        }
+        if (line.includes('</Workout>')) {
+          activeWorkout = null;
+        }
+        continue;
+      }
+
+      if (line.includes('<Workout ')) {
+        const endRaw = getAttr(line, 'endDate') || getAttr(line, 'startDate');
+        const dateStr = endRaw.slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr) && dateStr >= minDateStr) {
+          const typeRaw = getAttr(line, 'workoutActivityType');
+          const typeLabel = normalizeWorkoutTypeLabel(typeRaw);
+          const durVal = parseFloat(getAttr(line, 'duration'));
+          const durUnit = getAttr(line, 'durationUnit').toLowerCase();
+          const minutes =
+            Number.isFinite(durVal) && durVal > 0
+              ? durUnit === 'sec' || durUnit === 's'
+                ? durVal / 60
+                : durVal
+              : 0;
+          const kcalRaw = parseFloat(getAttr(line, 'totalEnergyBurned'));
+          const kcalUnit = getAttr(line, 'totalEnergyBurnedUnit');
+          const kcal =
+            Number.isFinite(kcalRaw) && kcalRaw > 0
+              ? convertEnergyToKcal(kcalRaw, kcalUnit)
+              : 0;
+
+          const acc = workoutsByDate.get(dateStr) ?? {
+            minutes: 0,
+            calories: 0,
+            types: [],
+          };
+          acc.minutes += minutes;
+          acc.calories += kcal;
+          if (!acc.types.includes(typeLabel)) acc.types.push(typeLabel);
+          workoutsByDate.set(dateStr, acc);
+          matchedRecords++;
+
+          if (!line.trimEnd().endsWith('/>')) {
+            activeWorkout = { dateStr, caloriesAdded: kcal > 0 };
+          }
+        }
+        continue;
+      }
+
       if (!line.includes('<Record ')) continue;
 
       const isSteps = line.includes('HKQuantityTypeIdentifierStepCount');
@@ -505,7 +721,12 @@ export async function parseAppleHealthXmlFile(
         const sourceName = getAttr(line, 'sourceName').toLowerCase();
         const isWatch = sourceName.includes('watch');
         const list = stepsByDate.get(dateStr) ?? [];
-        list.push({ start: startTs, end: Math.max(endTs, startTs + 1000), count: val, isWatch });
+        list.push({
+          start: startTs,
+          end: Math.max(endTs, startTs + 1000),
+          count: val,
+          isWatch,
+        });
         stepsByDate.set(dateStr, list);
         matchedRecords++;
       } else if (isWater) {
@@ -545,7 +766,6 @@ export async function parseAppleHealthXmlFile(
       totalBytes,
     });
 
-    // Yield to browser UI thread between chunks so progress bar paints smoothly
     await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
   }
 
@@ -554,6 +774,7 @@ export async function parseAppleHealthXmlFile(
     ...waterByDate.keys(),
     ...weightByDate.keys(),
     ...sleepByDate.keys(),
+    ...workoutsByDate.keys(),
   ]);
 
   const days: AppleHealthDayInput[] = [];
@@ -563,6 +784,7 @@ export async function parseAppleHealthXmlFile(
   let sleepDays = 0;
   let waterDays = 0;
   let weightDays = 0;
+  let workoutDays = 0;
 
   for (const dateStr of Array.from(allDates).sort()) {
     const day: AppleHealthDayInput = { dateStr };
@@ -601,11 +823,21 @@ export async function parseAppleHealthXmlFile(
       }
     }
 
+    const wo = workoutsByDate.get(dateStr);
+    if (wo && (wo.minutes > 0 || wo.calories > 0)) {
+      if (wo.minutes > 0) day.workoutMinutes = Math.round(wo.minutes);
+      if (wo.calories > 0) day.workoutCalories = Math.round(wo.calories);
+      day.workoutType = wo.types.slice(0, 2).join(' + ') || 'Workout';
+      workoutDays++;
+    }
+
     if (
       day.steps !== undefined ||
       day.waterOz !== undefined ||
       day.weightLbs !== undefined ||
-      day.sleepHours !== undefined
+      day.sleepHours !== undefined ||
+      day.workoutMinutes !== undefined ||
+      day.workoutCalories !== undefined
     ) {
       days.push(day);
     }
@@ -619,6 +851,7 @@ export async function parseAppleHealthXmlFile(
     avgSleepHours: sleepDays > 0 ? round1(sleepSum / sleepDays) : null,
     waterDays,
     weightDays,
+    workoutDays,
     rangeDays,
   };
 }

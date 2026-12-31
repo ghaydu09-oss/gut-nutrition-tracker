@@ -2,23 +2,36 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Droplets,
+  Dumbbell,
   Footprints,
   Moon,
   Pencil,
   Pill,
   Plus,
+  RefreshCw,
   Scale,
   Trash2,
   Undo2,
   Upload,
   Utensils,
+  X,
 } from 'lucide-react';
 import { db } from '../db/database';
 import { DEFAULT_GOALS } from '../db/helpers';
 import { formatWeight, toLbs } from '../services/weightImport';
+import {
+  formatDaySummary,
+  importAppleHealthText,
+  recordAppleHealthSyncLog,
+} from '../services/appleHealth';
+import {
+  computeDailyFuelTargets,
+  formatProteinPacing,
+} from '../utils/muscleFuel';
 import {
   buildMedLogEntry,
   extractLoggedMicronutrients,
@@ -38,6 +51,7 @@ import type {
 } from '../db/types';
 import {
   formatDisplayDate,
+  formatShortDate,
   formatTime,
   fromDateTimeLocalValue,
   getLocalDateStr,
@@ -129,6 +143,75 @@ function ProgressRingCard({
   );
 }
 
+function FuelGaugeCard({
+  label,
+  value,
+  target,
+  unit,
+  barColor,
+  trackColor,
+  subLabel,
+  helperNote,
+}: {
+  label: string;
+  value: number;
+  target: number;
+  unit: string;
+  barColor: string;
+  trackColor: string;
+  subLabel?: string;
+  helperNote?: string;
+}) {
+  const safeTarget = Math.max(1, target);
+  const pct = Math.min(100, Math.round((value / safeTarget) * 100));
+  const met = value >= safeTarget;
+  const roundedVal = Math.round(value * 10) / 10;
+
+  return (
+    <div
+      className={`bg-white rounded-2xl border shadow-sm p-3 space-y-1.5 ${
+        met ? 'border-emerald-300' : 'border-slate-200'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-1">
+        <p className="text-xs font-bold text-slate-600">{label}</p>
+        {met ? (
+          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">
+            <CheckCircle2 className="w-3 h-3" />
+            Met
+          </span>
+        ) : (
+          <span className="text-[10px] font-bold text-slate-500">{pct}%</span>
+        )}
+      </div>
+      <p className="text-lg font-extrabold text-slate-900 leading-tight">
+        {roundedVal}
+        <span className="text-xs font-semibold text-slate-400 ml-1">
+          / {target} {unit}
+        </span>
+      </p>
+      <div className={`w-full h-2 rounded-full overflow-hidden ${trackColor}`}>
+        <div
+          className={`h-full rounded-full transition-all duration-300 ${
+            met ? 'bg-emerald-500' : barColor
+          }`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      {subLabel && (
+        <p className="text-[10px] font-medium text-teal-700 leading-snug">
+          {subLabel}
+        </p>
+      )}
+      {helperNote && (
+        <p className="text-[10px] font-medium text-slate-500 leading-snug">
+          {helperNote}
+        </p>
+      )}
+    </div>
+  );
+}
+
 type TimelineItem =
   | { kind: 'food'; ts: number; data: FoodLog }
   | { kind: 'bowel'; ts: number; data: BowelLog }
@@ -140,7 +223,15 @@ interface TodayTabProps {
   onNotify: (msg: string) => void;
   onGoToLogFood: () => void;
   onGoToGutLog: () => void;
+  onOpenAppleHealthSetup?: () => void;
 }
+
+const WORKOUT_PRESETS = [
+  'Cross Training',
+  'HIIT',
+  'Functional Strength Training',
+  'Traditional Strength Training',
+];
 
 export function TodayTab({
   selectedDateStr,
@@ -148,6 +239,7 @@ export function TodayTab({
   onNotify,
   onGoToLogFood,
   onGoToGutLog,
+  onOpenAppleHealthSetup,
 }: TodayTabProps) {
   const [editingFood, setEditingFood] = useState<DraftFoodReview | null>(null);
   const [editingBowel, setEditingBowel] = useState<BowelLog | null>(null);
@@ -157,6 +249,15 @@ export function TodayTab({
   const [showWeightForm, setShowWeightForm] = useState(false);
   const [weightInput, setWeightInput] = useState('');
   const [weightImportOpen, setWeightImportOpen] = useState(false);
+  const [clipboardSyncing, setClipboardSyncing] = useState(false);
+  const [pasteModalOpen, setPasteModalOpen] = useState(false);
+  const [pasteModalError, setPasteModalError] = useState<string | null>(null);
+  const [pasteText, setPasteText] = useState('');
+  const [workoutModalOpen, setWorkoutModalOpen] = useState(false);
+  const [workoutType, setWorkoutType] = useState('Cross Training');
+  const [workoutMinutes, setWorkoutMinutes] = useState('45');
+  const [workoutCalories, setWorkoutCalories] = useState('350');
+  const [nudgeDismissedDate, setNudgeDismissedDate] = useState<string | null>(null);
 
   const goals =
     useLiveQuery(() => db.userGoals.get('default'), []) ?? DEFAULT_GOALS;
@@ -223,6 +324,110 @@ export function TodayTab({
   };
   const loggedMicros = extractLoggedMicronutrients(medLogs);
   const waterTotal = Math.round(waters.reduce((s, w) => s + w.ounces, 0) * 10) / 10;
+  const fuelTargets = computeDailyFuelTargets(goals, dayHealthMetric);
+  const healthSummary = dayHealthMetric ? formatDaySummary(dayHealthMetric) : '';
+  const showPostWorkoutNudge =
+    fuelTargets.isMuscleMode &&
+    fuelTargets.workoutMinutes > 0 &&
+    nudgeDismissedDate !== selectedDateStr &&
+    (totals.protein < fuelTargets.proteinGoal ||
+      totals.calories < fuelTargets.todayCalorieTarget);
+
+  const handleClipboardSync = async () => {
+    setClipboardSyncing(true);
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+        setPasteModalError(
+          'Clipboard access is not available in this browser. Paste your Shortcut JSON below.',
+        );
+        setPasteModalOpen(true);
+        return;
+      }
+      let text = '';
+      try {
+        text = await navigator.clipboard.readText();
+      } catch {
+        setPasteModalError(
+          'Browser blocked automatic clipboard read. Tap inside the box below and paste your Shortcut JSON.',
+        );
+        setPasteModalOpen(true);
+        return;
+      }
+      if (!text.trim()) {
+        setPasteModalError(
+          'Your clipboard is empty. Run your Apple Health Shortcut first (or paste JSON below).',
+        );
+        setPasteModalOpen(true);
+        return;
+      }
+      const res = await importAppleHealthText(text, 'Clipboard');
+      onNotify(res.summaryText);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Clipboard does not contain valid Apple Health JSON.';
+      setPasteModalError(msg);
+      setPasteText('');
+      setPasteModalOpen(true);
+    } finally {
+      setClipboardSyncing(false);
+    }
+  };
+
+  const handlePasteImportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pasteText.trim()) {
+      setPasteModalError('Paste your Apple Health JSON first.');
+      return;
+    }
+    try {
+      const res = await importAppleHealthText(pasteText, 'Clipboard');
+      setPasteModalOpen(false);
+      setPasteModalError(null);
+      setPasteText('');
+      onNotify(res.summaryText);
+    } catch (err) {
+      setPasteModalError(
+        err instanceof Error ? err.message : 'Invalid Apple Health JSON.',
+      );
+    }
+  };
+
+  const handleSaveManualWorkout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const mins = Math.max(0, Math.round(Number(workoutMinutes) || 0));
+    const kcal = Math.max(0, Math.round(Number(workoutCalories) || 0));
+    if (mins <= 0 && kcal <= 0) {
+      onNotify('Enter workout minutes or active calories.');
+      return;
+    }
+    const existing = await db.healthMetrics
+      .where('dateStr')
+      .equals(selectedDateStr)
+      .first();
+    await db.healthMetrics.put({
+      ...(existing ? { id: existing.id } : {}),
+      dateStr: selectedDateStr,
+      waterOz: existing?.waterOz,
+      steps: existing?.steps,
+      sleepHours: existing?.sleepHours,
+      weightLbs: existing?.weightLbs,
+      workoutType: workoutType.trim() || 'Workout',
+      workoutMinutes: mins || existing?.workoutMinutes,
+      workoutCalories: kcal || existing?.workoutCalories,
+      source: existing?.source ?? 'manual',
+      updatedAt: Date.now(),
+    });
+    recordAppleHealthSyncLog({
+      timestamp: Date.now(),
+      channel: 'Clipboard',
+      ok: true,
+      parsedSummary: `${workoutType.trim() || 'Workout'} ${mins} min (${kcal} kcal) [manual]`,
+    });
+    setWorkoutModalOpen(false);
+    onNotify(`Logged ${workoutType.trim() || 'Workout'} (${mins} min, ${kcal} kcal)`);
+  };
 
   const getMedQty = (id?: number) => (id && medQtyMap[id] ? medQtyMap[id] : 1);
   const stepMedQty = (id: number, delta: number) =>
@@ -464,103 +669,306 @@ export function TodayTab({
         </div>
       </div>
 
-      {/* 2x2 Summary Rings */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <ProgressRingCard
-          label="Fiber"
-          value={totals.fiber}
-          goal={goals.fiberGoal}
-          unit="g"
-          stroke="#059669"
-          track="#d1fae5"
-          subBreakdown={
-            suppTotals.fiber > 0
-              ? `${Math.round(foodTotals.fiber * 10) / 10}g food + ${suppTotals.fiber}g supps`
-              : undefined
-          }
-        />
-        <ProgressRingCard
-          label="Sugar"
-          value={totals.sugar}
-          goal={goals.sugarLimit}
-          unit="g"
-          stroke="#d97706"
-          track="#fef3c7"
-          isLimit
-          subBreakdown={
-            suppTotals.sugar > 0
-              ? `${Math.round(foodTotals.sugar * 10) / 10}g food + ${suppTotals.sugar}g supps`
-              : undefined
-          }
-        />
-        <ProgressRingCard
-          label="Carbs"
-          value={totals.carbs}
-          goal={goals.carbsGoal}
-          unit="g"
-          stroke="#0284c7"
-          track="#e0f2fe"
-          subBreakdown={
-            suppTotals.carbs > 0
-              ? `${Math.round(foodTotals.carbs * 10) / 10}g food + ${suppTotals.carbs}g supps`
-              : undefined
-          }
-        />
-        <ProgressRingCard
-          label="Water"
-          value={waterTotal}
-          goal={goals.waterGoal}
-          unit="oz"
-          stroke="#0891b2"
-          track="#cffafe"
-        />
-      </div>
-
-      {/* Secondary Macro Summary */}
-      <div className="grid grid-cols-3 gap-2 bg-white rounded-2xl border border-slate-200 px-3 py-2.5 text-center shadow-sm">
-        <div>
-          <p className="text-[11px] font-medium text-slate-500">Calories</p>
-          <p className="text-sm font-bold text-slate-900">
-            {Math.round(totals.calories)} kcal
-          </p>
-          {suppTotals.calories > 0 && (
-            <p className="text-[10px] text-teal-700 font-medium">
-              +{suppTotals.calories} supps
+      {/* Apple Health Sync Bar */}
+      {dayHealthMetric ? (
+        <div className="flex items-center justify-between gap-2 bg-emerald-50/70 border border-emerald-200 rounded-2xl px-3 py-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+            <p className="text-emerald-950 font-medium truncate">
+              Apple Health synced at {formatTime(dayHealthMetric.updatedAt)}
+              {healthSummary ? ` · ${healthSummary}` : ''}
             </p>
-          )}
+          </div>
+          <button
+            type="button"
+            disabled={clipboardSyncing}
+            onClick={() => void handleClipboardSync()}
+            className="p-1.5 rounded-lg text-emerald-800 hover:bg-emerald-100 shrink-0 disabled:opacity-50"
+            aria-label="Sync Apple Health from clipboard"
+            title="Sync from clipboard"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${clipboardSyncing ? 'animate-spin' : ''}`}
+            />
+          </button>
         </div>
-        <div className="border-x border-slate-100">
-          <p className="text-[11px] font-medium text-slate-500">Protein</p>
-          <p className="text-sm font-bold text-slate-900">
-            {Math.round(totals.protein * 10) / 10} g
-          </p>
-        </div>
-        <div>
-          <p className="text-[11px] font-medium text-slate-500">Fat</p>
-          <p className="text-sm font-bold text-slate-900">
-            {Math.round(totals.fat * 10) / 10} g
-          </p>
-        </div>
-      </div>
-
-      {/* Subtle Apple Health Activity & Sleep Badges */}
-      {(dayHealthMetric?.steps !== undefined ||
-        dayHealthMetric?.sleepHours !== undefined) && (
-        <div className="flex flex-wrap items-center gap-2">
-          {dayHealthMetric?.steps !== undefined && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200/80 text-rose-800 text-[11px] font-semibold">
-              <Footprints className="w-3.5 h-3.5" />
-              {dayHealthMetric.steps.toLocaleString()} steps
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-2xl px-3 py-2 shadow-sm">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-slate-300 shrink-0" />
+            <span className="text-xs font-medium text-slate-600 truncate">
+              {selectedDateStr === todayStr
+                ? 'Apple Health not synced today'
+                : `Apple Health not synced (${formatShortDate(selectedDateStr)})`}
             </span>
-          )}
-          {dayHealthMetric?.sleepHours !== undefined && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-800 text-[11px] font-semibold">
-              <Moon className="w-3.5 h-3.5" />
-              {dayHealthMetric.sleepHours}h sleep
-            </span>
-          )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={clipboardSyncing}
+              onClick={() => void handleClipboardSync()}
+              className="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-bold disabled:opacity-50"
+            >
+              {clipboardSyncing ? 'Syncing...' : 'Sync Now'}
+            </button>
+            {onOpenAppleHealthSetup && (
+              <button
+                type="button"
+                onClick={onOpenAppleHealthSetup}
+                className="text-[11px] font-semibold text-teal-700 hover:underline"
+              >
+                Setup Guide
+              </button>
+            )}
+          </div>
         </div>
       )}
+
+      {/* Post-Workout Fuel Nudge (Muscle Mode) */}
+      {showPostWorkoutNudge && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2.5">
+            <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Dumbbell className="w-4 h-4" />
+            </span>
+            <p className="text-xs text-emerald-950 leading-relaxed">
+              <strong>
+                {fuelTargets.workoutType || 'Workout'} logged ({fuelTargets.workoutMinutes} min
+                {fuelTargets.workoutCalories > 0
+                  ? `, ${fuelTargets.workoutCalories} kcal`
+                  : ''}
+                )
+              </strong>{' '}
+              — fuel recovery with ~25–30g protein + carbs.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNudgeDismissedDate(selectedDateStr)}
+            className="p-1 rounded-lg text-emerald-700 hover:bg-emerald-100 shrink-0"
+            aria-label="Dismiss workout nudge"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {fuelTargets.isMuscleMode ? (
+        <>
+          {/* Build Muscle Fuel Gauge Cards */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <FuelGaugeCard
+              label="Calories (Fuel)"
+              value={totals.calories}
+              target={fuelTargets.todayCalorieTarget}
+              unit="kcal"
+              barColor="bg-teal-600"
+              trackColor="bg-teal-100"
+              subLabel={
+                fuelTargets.workoutBonusKcal > 0
+                  ? `Base ${fuelTargets.baseCalories} + ${fuelTargets.dailySurplusKcal} surplus + ${fuelTargets.workoutBonusKcal} workout`
+                  : `Base ${fuelTargets.baseCalories} + ${fuelTargets.dailySurplusKcal} surplus`
+              }
+            />
+            <FuelGaugeCard
+              label="Protein (Floor)"
+              value={totals.protein}
+              target={fuelTargets.proteinGoal}
+              unit="g"
+              barColor="bg-indigo-600"
+              trackColor="bg-indigo-100"
+              helperNote={formatProteinPacing(totals.protein, fuelTargets.proteinGoal)}
+            />
+            <FuelGaugeCard
+              label="Carbs (Energy)"
+              value={totals.carbs}
+              target={fuelTargets.todayCarbTarget}
+              unit="g"
+              barColor="bg-sky-600"
+              trackColor="bg-sky-100"
+              subLabel={
+                fuelTargets.workoutBonusCarbs > 0
+                  ? `Base ${fuelTargets.baseCarbs}g + ${fuelTargets.workoutBonusCarbs}g workout`
+                  : `Base ${fuelTargets.baseCarbs}g`
+              }
+            />
+            <FuelGaugeCard
+              label="Fat (Min)"
+              value={totals.fat}
+              target={fuelTargets.fatGoal}
+              unit="g"
+              barColor="bg-amber-500"
+              trackColor="bg-amber-100"
+              helperNote={
+                totals.fat >= fuelTargets.fatGoal
+                  ? 'Healthy fats target met'
+                  : `${Math.round((fuelTargets.fatGoal - totals.fat) * 10) / 10}g left today`
+              }
+            />
+          </div>
+
+          {/* Gut Health Essentials kept front & center */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <ProgressRingCard
+              label="Fiber"
+              value={totals.fiber}
+              goal={goals.fiberGoal}
+              unit="g"
+              stroke="#059669"
+              track="#d1fae5"
+              subBreakdown={
+                suppTotals.fiber > 0
+                  ? `${Math.round(foodTotals.fiber * 10) / 10}g food + ${suppTotals.fiber}g supps`
+                  : undefined
+              }
+            />
+            <ProgressRingCard
+              label="Water"
+              value={waterTotal}
+              goal={goals.waterGoal}
+              unit="oz"
+              stroke="#0891b2"
+              track="#cffafe"
+            />
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 px-3 py-2 flex items-center justify-between text-xs shadow-sm">
+            <span className="font-semibold text-slate-600">Sugar (soft limit)</span>
+            <span
+              className={`font-bold ${
+                totals.sugar > goals.sugarLimit ? 'text-amber-700' : 'text-slate-900'
+              }`}
+            >
+              {Math.round(totals.sugar * 10) / 10}g / {goals.sugarLimit}g
+            </span>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* 2x2 Summary Rings (Gut & Maintain Mode) */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <ProgressRingCard
+              label="Fiber"
+              value={totals.fiber}
+              goal={goals.fiberGoal}
+              unit="g"
+              stroke="#059669"
+              track="#d1fae5"
+              subBreakdown={
+                suppTotals.fiber > 0
+                  ? `${Math.round(foodTotals.fiber * 10) / 10}g food + ${suppTotals.fiber}g supps`
+                  : undefined
+              }
+            />
+            <ProgressRingCard
+              label="Sugar"
+              value={totals.sugar}
+              goal={goals.sugarLimit}
+              unit="g"
+              stroke="#d97706"
+              track="#fef3c7"
+              isLimit
+              subBreakdown={
+                suppTotals.sugar > 0
+                  ? `${Math.round(foodTotals.sugar * 10) / 10}g food + ${suppTotals.sugar}g supps`
+                  : undefined
+              }
+            />
+            <ProgressRingCard
+              label="Carbs"
+              value={totals.carbs}
+              goal={goals.carbsGoal}
+              unit="g"
+              stroke="#0284c7"
+              track="#e0f2fe"
+              subBreakdown={
+                suppTotals.carbs > 0
+                  ? `${Math.round(foodTotals.carbs * 10) / 10}g food + ${suppTotals.carbs}g supps`
+                  : undefined
+              }
+            />
+            <ProgressRingCard
+              label="Water"
+              value={waterTotal}
+              goal={goals.waterGoal}
+              unit="oz"
+              stroke="#0891b2"
+              track="#cffafe"
+            />
+          </div>
+
+          {/* Secondary Macro Summary */}
+          <div className="grid grid-cols-3 gap-2 bg-white rounded-2xl border border-slate-200 px-3 py-2.5 text-center shadow-sm">
+            <div>
+              <p className="text-[11px] font-medium text-slate-500">Calories</p>
+              <p className="text-sm font-bold text-slate-900">
+                {Math.round(totals.calories)} kcal
+              </p>
+              {suppTotals.calories > 0 && (
+                <p className="text-[10px] text-teal-700 font-medium">
+                  +{suppTotals.calories} supps
+                </p>
+              )}
+            </div>
+            <div className="border-x border-slate-100">
+              <p className="text-[11px] font-medium text-slate-500">Protein</p>
+              <p className="text-sm font-bold text-slate-900">
+                {Math.round(totals.protein * 10) / 10} g
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-medium text-slate-500">Fat</p>
+              <p className="text-sm font-bold text-slate-900">
+                {Math.round(totals.fat * 10) / 10} g
+              </p>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Activity, Sleep & Quick-Log Workout Row */}
+      <div className="flex flex-wrap items-center gap-2">
+        {fuelTargets.workoutMinutes > 0 && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+            <Dumbbell className="w-3.5 h-3.5" />
+            {fuelTargets.workoutType || 'Workout'} · {fuelTargets.workoutMinutes}m
+            {fuelTargets.workoutCalories > 0 ? ` · ${fuelTargets.workoutCalories} kcal` : ''}
+          </span>
+        )}
+        {dayHealthMetric?.steps !== undefined && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200/80 text-rose-800 text-[11px] font-semibold">
+            <Footprints className="w-3.5 h-3.5" />
+            {dayHealthMetric.steps.toLocaleString()} steps
+          </span>
+        )}
+        {dayHealthMetric?.sleepHours !== undefined && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200/80 text-indigo-800 text-[11px] font-semibold">
+            <Moon className="w-3.5 h-3.5" />
+            {dayHealthMetric.sleepHours}h sleep
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setWorkoutType(dayHealthMetric?.workoutType || 'Cross Training');
+            setWorkoutMinutes(
+              dayHealthMetric?.workoutMinutes
+                ? String(dayHealthMetric.workoutMinutes)
+                : '45',
+            );
+            setWorkoutCalories(
+              dayHealthMetric?.workoutCalories
+                ? String(dayHealthMetric.workoutCalories)
+                : '350',
+            );
+            setWorkoutModalOpen(true);
+          }}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
+        >
+          <Plus className="w-3 h-3" />
+          Log Workout
+        </button>
+      </div>
 
       {/* Micros & Supplements Strip (hidden when nothing logged) */}
       {(loggedMicros.hasMultivitamin || loggedMicros.tags.length > 0) && (
@@ -1233,6 +1641,163 @@ export function TodayTab({
         onClose={() => setWeightImportOpen(false)}
         onNotify={onNotify}
       />
+
+      {/* Manual Paste Apple Health JSON Fallback Modal */}
+      {pasteModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => void handlePasteImportSubmit(e)}
+            className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-4 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Paste Apple Health JSON
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Paste the JSON output copied by your iPhone Shortcut.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasteModalOpen(false)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {pasteModalError && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                {pasteModalError}
+              </div>
+            )}
+            <textarea
+              rows={5}
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              placeholder={`{\n  "date": "${selectedDateStr}",\n  "steps": 7420,\n  "workoutCalories": 380,\n  "waterOz": 64\n}`}
+              className="w-full p-2.5 rounded-xl border border-slate-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-teal-500"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPasteModalOpen(false);
+                  onOpenAppleHealthSetup?.();
+                }}
+                className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+              >
+                Setup Guide
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+              >
+                Import Pasted JSON
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manual Quick-Log Workout Modal */}
+      {workoutModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => void handleSaveManualWorkout(e)}
+            className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-4 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
+                  <Dumbbell className="w-4 h-4 text-teal-700" />
+                  Log Workout ({formatShortDate(selectedDateStr)})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Fallback when a workout wasn&apos;t synced from Apple Watch.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWorkoutModalOpen(false)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {WORKOUT_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setWorkoutType(preset)}
+                  className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold ${
+                    workoutType === preset
+                      ? 'bg-teal-700 border-teal-700 text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Workout Type
+              </label>
+              <input
+                type="text"
+                value={workoutType}
+                onChange={(e) => setWorkoutType(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Minutes
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={workoutMinutes}
+                  onChange={(e) => setWorkoutMinutes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Active Calories (kcal)
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={workoutCalories}
+                  onChange={(e) => setWorkoutCalories(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setWorkoutModalOpen(false)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold"
+              >
+                Save Workout
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
